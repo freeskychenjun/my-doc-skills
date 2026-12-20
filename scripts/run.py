@@ -72,15 +72,15 @@ def resolve_open(a, interactive):
     if a.open != "auto":
         return a.open == "yes"
     if interactive:
-        return ask("4. 是否做开放审查（速审档：约 30 分钟，4 个读者各读一块、直接写结论，未经独立复核；默认只进报告）？", False)
+        return ask("4. 是否做开放审查（速审档：约 1 小时，4 个读者各读一块、直接写结论，未经独立复核；默认只进报告）？", False)
     return False
 
 
-OPEN_TIER_NOTE = {"fast": "速审档，约 30 分钟", "standard": "完整档，约 8 小时", "deep": "深度档，约 12 小时"}
+OPEN_TIER_NOTE = {"fast": "速审档，约 1 小时", "standard": "完整档，约 8 小时", "deep": "深度档，约 12 小时"}
 
 
 def resolve_open_tier(a):
-    """开放审查档位：不给就是速审档（一拨 4 个读者各读一块、直接写处置，脚本核对并合并，100 页约 30 分钟）。
+    """开放审查档位：不给就是速审档（一拨 4 个读者各读一块、直接写处置，脚本核对并合并，100 页约 1 小时）。
     full 是原来的完整档（规划者+调查+独立复核+定论+归并），deep 是深度档（再加第二波与高后果第二复核者）——都要显式要。"""
     t = a.open_tier if a.open_tier != "auto" else "fast"
     return {"full": "standard"}.get(t, t)
@@ -168,7 +168,7 @@ def main():
     ap.add_argument("--open-writeback", choices=["auto", "no", "yes"], default="auto",
                     help="开放审查过了复核的发现是否写入 Word 批注（入单 source=open，evi=E4，只批注）；默认只进报告")
     ap.add_argument("--open-tier", choices=["auto", "fast", "full", "standard", "deep"], default="auto",
-                    help="开放审查档位：fast=速审档（默认；一拨 4 个读者各读一块、直接写处置，约 30 分钟）；"
+                    help="开放审查档位：fast=速审档（默认；一拨 4 个读者各读一块、直接写处置，约 1 小时）；"
                          "full（即 standard）=完整档：规划者+调查+独立复核+定论+归并，约 8 小时；deep=深度档，再加第二波与第二复核者，约 12 小时")
     a = ap.parse_args()
 

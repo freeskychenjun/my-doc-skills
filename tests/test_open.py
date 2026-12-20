@@ -689,7 +689,7 @@ FAST_FINDINGS = [
 
 
 class FastTierTests(unittest.TestCase):
-    """速审档（§15.18）：一拨读者各读一块、直接写处置，脚本核对、合并、出报告，按“100 页 30 分钟”设计。
+    """速审档（§15.18）：一拨读者各读一块、直接写处置，脚本核对、合并、出报告，按“100 页 1 小时”设计。
     没有规划者、独立复核、定论包、归并者。"""
 
     def test_read_units_put_boundaries_on_chapter_starts_and_cover_everything(self):
@@ -737,6 +737,7 @@ class FastTierTests(unittest.TestCase):
         self.assertEqual(lw["lines"][0]["range_pids"], [f"P{i:04d}" for i in range(10)])
         self.assertFalse((rundir / "tasks/S8-plan.md").exists())            # 没有规划者
         self.assertEqual(load(rundir / "open/budget.json")["tier"], "fast")
+        self.assertEqual(load(rundir / "open/budget.json")["minutes"], 60)        # 整层预算默认 1 小时
         book = (rundir / "tasks/S8-line-L01.md").read_text(encoding="utf-8")
         self.assertIn("[P0002] 水库总库容366万m³", book)                     # 这一块的全文直接附上，读者不用再 read
         self.assertIn("[T001 2.1 特性表]（共 3 行）", book)
@@ -754,6 +755,7 @@ class FastTierTests(unittest.TestCase):
         summary = s8_host.Host(rundir).summarize()[0]
         self.assertEqual((summary["tier"], summary["tier_label"], summary["units"]["total"], summary["units"]["queued"]),
                          ("fast", "速审档", 1, 0))
+        self.assertEqual(summary["units"]["minutes"], 60)
         self.assertEqual(summary["coverage"],
                          [{"chapter": c["title"], "lines": ["L01"]} for c in load(rundir / "open/map.json")["chapters"]])
 
@@ -927,6 +929,21 @@ class FastTierTests(unittest.TestCase):
                                               for i in range(1, 7)})
         self.assertIn("已过截止时间：没交卷的 2 块记为未查完", H._status_fast(H.summarize()[0]))
 
+    def test_default_budget_is_one_hour(self):
+        # 2026-12-21 用户把开放审查时间从 30 分钟放宽到 1 小时：一拨读完 20 分钟后再放得下下一拨
+        rundir = make_run(BASE / "fast_hour", paras=synth(100, 25), tier="fast")
+        write(rundir / "open/budget.json", {"units": 6})
+        self.assertEqual(host(rundir), 0)
+        self.assertEqual(load(rundir / "open/budget.json")["minutes"], 60)
+        lw = load(rundir / "open/lines_wave1.json")
+        lw["generated_at"] = (datetime.now() - timedelta(minutes=20)).isoformat(timespec="seconds")
+        write(rundir / "open/lines_wave1.json", lw)
+        for i in range(1, 5):
+            write(rundir / f"tasks/out/S8-line-L0{i}.json", {"line_id": f"L0{i}", "outcome": "none"})
+        self.assertEqual(host(rundir), 0)          # 20+14>30（旧预算不派），20+14<=60（新预算派）
+        self.assertEqual([x["unit"] for x in load(rundir / "open/lines_wave2.json")["lines"]], [5, 6])
+        self.assertEqual(s8_host.Host(rundir).summarize()[0]["units"]["minutes"], 60)
+
 
 def open_args(**kw):
     import types
@@ -951,7 +968,7 @@ class OpenDefaultTests(unittest.TestCase):
         self.assertFalse(run.resolve_open(open_args(open="no", mode="deep"), interactive=False))
 
     def test_default_tier_is_fast_unless_full_or_deep_is_asked(self):
-        # 2026-12-20 用户定下：开放审查按“100 页 30 分钟”设计，开了就是速审档；完整档、深度档要显式要
+        # 2026-12-20 定 30 分钟、2026-12-21 放宽到 1 小时：开放审查开了就是速审档；完整档、深度档要显式要
         run = self.cli
         self.assertEqual(run.resolve_open_tier(open_args()), "fast")
         self.assertEqual(run.resolve_open_tier(open_args(open_tier="full", mode="deep")), "standard")    # full 即原来的标准档
@@ -964,8 +981,9 @@ class OpenDefaultTests(unittest.TestCase):
         seen = []
         self.cli.ask = lambda prompt, default: seen.append(prompt) or False
         self.assertFalse(self.cli.resolve_open(open_args(), interactive=True))
-        self.assertIn("30 分钟", seen[0])
+        self.assertIn("1 小时", seen[0])
         self.assertIn("未经独立复核", seen[0])
+        self.assertIn("1 小时", self.cli.OPEN_TIER_NOTE["fast"])
 
 
 if __name__ == "__main__":

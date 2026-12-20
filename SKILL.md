@@ -87,7 +87,7 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 
 ## 开放审查层（S8）怎么跑（方案 §15、§15.18）
 
-一期的注意力由检查清单决定；开放层反过来——看什么、问什么由读的人定，脚本只管过程与证据。**默认关，`run.py "<docx>" --out <out> --open yes` 才开**（交互时会问第四项，问话里写明代价）。开了默认是**速审档**：按“100 页的报告 30 分钟出结果”设计（2026-12-20 用户定下），溪山、瓦埠湖实测从派出读者到出报告 13～15 分钟。原来的完整档（规划者 + 调查 + 独立复核 + 定论 + 归并，8 小时上下）保留为显式选项 `--open-tier full`，深度档 12 小时上下、要 `--open-tier deep`。只进报告、不写回 Word，写回要显式 `--open-writeback yes`。强模型才跑这一层。
+一期的注意力由检查清单决定；开放层反过来——看什么、问什么由读的人定，脚本只管过程与证据。**默认关，`run.py "<docx>" --out <out> --open yes` 才开**（交互时会问第四项，问话里写明代价）。开了默认是**速审档**：按“100 页的报告 1 小时出结果”设计（2026-12-20 定 30 分钟，2026-12-21 用户放宽到 1 小时），溪山、瓦埠湖实测从派出读者到出报告 13～15 分钟。原来的完整档（规划者 + 调查 + 独立复核 + 定论 + 归并，8 小时上下）保留为显式选项 `--open-tier full`，深度档 12 小时上下、要 `--open-tier deep`。只进报告、不写回 Word，写回要显式 `--open-writeback yes`。强模型才跑这一层。
 
 ### 速审档（默认）
 
@@ -96,7 +96,7 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 1. **发线**（流水线里自动跑）：`s8_host.py --run <out>` 把全文按文档顺序分成 4 块（`open/budget.json` 的 `units`；每块不超过 300 段、4 万字符，超了就多分一块；十几段的小文档就一块），每段只归一块，块界尽量落在章的起点上。每块一份读者任务书 `tasks/S8-line-Lxx.md`：附这一块的全文、一期在这一块已查出的问题（不重复报）、经过这一块的数值事实卡（同一个量在全文各处的取值与定位）、处置规则。读者从派出起 22 分钟（`deadline_min`）、25 步、最多 12 条（`max_findings`），截止时刻记在 `open/deadline.json`，到点工具返回 `time_up` 不再执行。
 2. **派读者**：**一条消息同时派出 4 个子代理**（并发 ≤4；一条消息只派一个的话每 4～5 分钟才出一个，实际并发只有 1～2）。提示里写明任务书路径、截止时刻、“先写骨架、每写完 1 条整体重写”。派出后主会话在前台盯着（每 20～30 秒看一次 `tasks/out/S8-line-L*.json` 和 `open/trace.jsonl`），**别结束本轮**；读者把 `outcome` 写成 `finding` 之后常常还在往里加条，以子代理回报完成为准。实测 4 个读者 9～12 分钟全部交卷、各用 15～24 步、合计 370 万～400 万 tokens。
 3. **收卷**：读者都回报后重跑 `s8_host.py --run <out>`（不到 1 秒）。引文逐条核对（必须逐字出自该段落或表格，核不过的不成立）；读者写的处置过**与定论者同一套核对**——原文唯一命中、新数值在报告别处有同值（表号图号条款号连字样找）、A 级改数字带连锁的退为需核实、整套改法有一处不过就整套退、陈述带“疑似/可能/请核实”的不算定论——没给处置或不合约的退为需核实并写明原因；两块各报一次的同一个问题由脚本并（定位有交集、处置相同、已确定的事实里有相同的数字或文字大半相同），处置不同的不并、互相标“同一处另见”。发现标“未经独立复核”，与一期的重复按定位相交判。结果在 `open/dispositions.json`，报告“七·补”按“直接改／需补充／需核实”三张表列出。
-4. **续派**：这一拨都交卷了、时间预算（`minutes`，默认 30）里还放得下一拨（`wave_min`，默认 14）的，排队的块自动接着派（重跑时会打印“时间预算还够：排队的块接着派了第 2 拨”，再照第 2 步派）；放不下的留着，要查就 `--stage launch-queued`。30 分钟的预算最多读完 8 块（约 2400 段）。
+4. **续派**：这一拨都交卷了、时间预算（`minutes`，默认 60）里还放得下一拨（`wave_min`，默认 14）的，排队的块自动接着派（重跑时会打印“时间预算还够：排队的块接着派了第 N 拨”，再照第 2 步派）；放不下的留着，要查就 `--stage launch-queued`。60 分钟预算按实测一拨 12～13 分钟最多续派 4 拨、读完 16 块（约 4800 段）。
 5. **抽查**（不能省）：`python -X utf8 scripts/open/s8_host.py --run <out> --stage spotcheck`——把“直接改”和 A 级条目连同改法、依据、原文段落摆成一页，主会话逐条回原文看。站不住的改判：`--stage audit --line O00xx --note '{"disposition": "verify", "what": …, "where": …, "why": …, "audit_reason": …}'`（改 `fix` 的可以带新的 `edits`），原定论留在 `prev` 里、报告标“抽查改判”，重收不会被原产出冲掉。实测两份样例 17 条“直接改”：14 条站得住，2 条是说法不同而事实相同（“裕度不足”对“不满足要求”），1 条改大了（资料年限只该改有正文依据的两格）。**数字只给结论和改法，不自动改**；入单一律 `fix=comment`。
 
 ### 完整档（`--open-tier full`）与深度档（`--open-tier deep`）
@@ -186,7 +186,7 @@ python tests/regression_check.py findings _run/anhui-rework --golden tests/golde
 python tests/regression_check.py artifacts _run/anhui-rework/extract --golden tests/golden/anhui --allow fulltext.md,numbers.json,det_citations.json,groupA1,groupA2,groupC,groupD
 python tests/shanxu_product_regression.py
 python -X utf8 tests/test_rework.py -v    # 14 项：guard/公式/回收/切章/候选去重/润色验证
-python -X utf8 -m unittest discover -s tests -p "test_*.py"    # 91 项：test_fixes 23 + test_rework 14 + test_postreview 16 + test_open 38
+python -X utf8 -m unittest discover -s tests -p "test_*.py"    # 92 项：test_fixes 23 + test_rework 14 + test_postreview 16 + test_open 39
 
 # 仅显式维护快照（评审 diff 后）
 python scripts/quality_gate.py --run _run/anhui-rework --golden tests/golden/anhui `

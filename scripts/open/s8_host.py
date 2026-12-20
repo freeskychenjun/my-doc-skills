@@ -4,7 +4,7 @@
 脚本能做的都由脚本做：规划输入、发线、引文核对、预聚类、发号、两根轴→等级、轨迹统计、入单隔离。
 完整档里模型做三件事：提发现（调查员）、判真假（复核者）、定处置（定论者），三者不共享上下文。
 速审档（默认，run.py --open-tier 不给时）只要一拨读者：脚本把全文分成 4 块，每块一份附全文的任务书，
-读者直接在发现里写处置，脚本核对、合并、出报告——按“100 页的报告 30 分钟出结果”设计（§15.18）。
+读者直接在发现里写处置，脚本核对、合并、出报告——按“100 页的报告 1 小时出结果”设计（§15.18；2026-12-21 从 30 分钟放宽到 1 小时）。
 
 每跑一次按现状往下推一步，可反复调用（幂等）：
   prepare   生成 map / scope / 一期问题单摘要与主审查人任务书（已有规划输出时不覆盖任务书；速审档不出规划任务书）
@@ -274,7 +274,7 @@ class Host:
             b.setdefault("units", 4)
             b.setdefault("unit_max_paras", 300)
             b.setdefault("unit_max_chars", 40000)
-            b.setdefault("minutes", 30)
+            b.setdefault("minutes", 60)
             b.setdefault("wave_min", 14)
         b["tier"] = self.tier()
         dump(self.odir / "budget.json", b)
@@ -728,7 +728,7 @@ class Host:
             # 没交卷的、只写了骨架（outcome 还是 unfinished）且没到截止时刻的，都算还在读
             if not f.exists() or ((data.get("outcome") or "unfinished") == "unfinished" and not over):
                 idle.append(ln["line_id"])
-        if last.get("queued") and not idle and elapsed + float(b.get("wave_min", 14)) <= float(b.get("minutes", 30)):
+        if last.get("queued") and not idle and elapsed + float(b.get("wave_min", 14)) <= float(b.get("minutes", 60)):
             nxt = self.launch_fast(waves[-1] + 1)
             if nxt:
                 print(f"[s8_host] 时间预算还够（已用 {elapsed:.0f} 分钟）：排队的块接着派了第 {waves[-1] + 1} 拨，"
@@ -1638,10 +1638,10 @@ class Host:
             dls = [dl[ln["line_id"]] for ln in pend if dl.get(ln.get("line_id"))]
             summary["units"] = {"total": n_units, "launched": len(launched) or len(lines),
                                 "queued": len(queued), "deadline": max(dls) if dls else None,
-                                "minutes": int(self.budget().get("deadline_min", 22)),
+                                "minutes": int(self.budget().get("minutes", 60)),
                                 "unfinished": sum(1 for ln in lines if ln.get("outcome") in ("unfinished", "not_started"))}
             summary["tier_note"] = ("速审档：读者各读一块、直接写定论，没有独立复核；两块各报一次的同一个问题由脚本并。")
-            summary["stop_note"] = ("速审档按 30 分钟预算：一拨 4 个读者，这一拨交卷后预算里还放得下一拨的，排队的块接着派；"
+            summary["stop_note"] = ("速审档按 1 小时（60 分钟）预算：一拨 4 个读者，这一拨交卷后预算里还放得下一拨的，排队的块接着派；"
                                     "放不下的要查就 --stage launch-queued。")
         two = [t for t in (self.two_pass(src) for src in (load(self.odir / "lines_repeat.json", {}) or {})) if t]
         if two:
