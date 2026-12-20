@@ -1,0 +1,209 @@
+# -*- coding: utf-8 -*-
+"""build_s5_packets.py — 为 S5 交叉验证生成证据包（2026-12-19 溪山实测新增）。
+
+S5 复核要逐条回查原文；若让模型自己对每条候选去 doc.json / tables.json 定位，工具调用量极大
+（128 条候选实测 40 多分钟无输出，且只在最后一次性写文件）。本脚本把“定位处的原文段落、
+前后段、表格网格”预先打包成批次文件，S5 每批只读一个文件、只写一个文件。
+
+用法:
+  python scripts/issues/build_s5_packets.py --run _run/xishan [--batch-size 32]
+输入: <run>/tasks/out/S4-*.json（candidates；强条 results 按回收器口径转成候选）
+输出: <run>/tasks/s5_packets/batchNN.json、index.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+import semantic_collect as sc  # noqa: E402
+
+PARA_MAX = 1500      # 段落全文上限，超出则取引文前后窗口
+WINDOW = 500
+NEIGHBOR_MAX = 200
+TABLE_ROWS = 18         # 表格打包的行数上限
+TABLE_KEEP_HEAD = 4     # 始终保留的表头行数
+TABLE_AROUND = 6        # 引文所在行前后各带几行
+GRID_ROWS, GRID_COLS, CELL_MAX = 18, 16, 240
+
+
+def _clip(text, n):
+    t = str(text or '')
+    return t if len(t) <= n else t[:n] + '…'
+
+
+def _cell(c):
+    return str(c) if c is not None else ''
+
+
+def _quote_visible(ev, quote):
+    """引文是否落在证据包可见范围内（段落窗口内 / 表格所带行的某一格内）。"""
+    q = str(quote or '').strip()
+    if not q:
+        return True
+    if ev.get('kind') == 'table':
+        return any(q in _cell(c) for r in (ev.get('grid') or []) for c in (r or []))
+    return q in str(ev.get('text') or '')
+
+
+def _para_evidence(doc, docidx, pid, quote):
+    paras = doc.get('paragraphs') or []
+    idx = next((i for i, p in enumerate(paras) if p.get('pid') == pid), -1)
+    if idx < 0:
+        return {'kind': 'paragraph', 'pid': pid, 'text': '', 'note': '段落不存在'}
+    p = paras[idx]
+    text = str(p.get('text') or '')
+    ev = {'kind': 'paragraph', 'pid': pid, 'section': p.get('section') or '',
+          'para_len': len(text)}
+    if len(text) <= PARA_MAX:
+        ev['text'] = text
+    else:
+        pos = text.find(quote) if quote else -1
+        a = max(0, pos - WINDOW) if pos >= 0 else 0
+        ev['text'] = ('…' if a else '') + text[a:a + PARA_MAX] + '…'
+        ev['note'] = f'段落共 {len(text)} 字，此处取引文前后窗口'
+    prev = next((paras[j] for j in range(idx - 1, -1, -1) if str(paras[j].get('text') or '').strip()), None)
+    nxt = next((paras[j] for j in range(idx + 1, len(paras)) if str(paras[j].get('text') or '').strip()), None)
+    if prev is not None:
+        ev['prev'] = f"{prev.get('pid')}: {_clip(prev.get('text'), NEIGHBOR_MAX)}"
+    if nxt is not None:
+        ev['next'] = f"{nxt.get('pid')}: {_clip(nxt.get('text'), NEIGHBOR_MAX)}"
+    return ev
+
+
+def _table_evidence(doc, tid, quote):
+    """表格证据：始终带表头；引文所在行必须可见（前后各 TABLE_AROUND 行）。
+    长表只截前几行时，引文常落在可见范围之外，复核者只能去读残表（瓦埠湖实测 22 条表格候选 9 条如此，
+    其中一条据残表被误判为 drop）。"""
+    t = next((x for x in (doc.get('tables') or []) if x.get('tid') == tid), None)
+    if not t:
+        return {'kind': 'table', 'tid': tid, 'note': '表格不存在'}
+    grid = t.get('grid') or []
+    n = len(grid)
+    q = str(quote or '').strip()
+    hit = -1
+    if q:
+        for i, r in enumerate(grid):
+            if q in [_cell(c) for c in (r or [])]:
+                hit = i
+                break
+        if hit < 0:
+            for i, r in enumerate(grid):
+                if any(q in _cell(c) for c in (r or [])):
+                    hit = i
+                    break
+    if n <= TABLE_ROWS:
+        keep = list(range(n))
+    elif hit < 0:
+        keep = list(range(TABLE_ROWS))
+    else:
+        head = list(range(min(TABLE_KEEP_HEAD, n)))
+        around = list(range(max(0, hit - TABLE_AROUND), min(n, hit + TABLE_AROUND + 1)))
+        keep = sorted(set(head) | set(around))[:TABLE_ROWS]
+    rows = []
+    for i in keep:
+        cells = []
+        for c in (grid[i] or [])[:GRID_COLS]:
+            s = _cell(c)
+            cells.append(s if len(s) <= CELL_MAX or (q and q in s) else s[:CELL_MAX] + '…')
+        rows.append(cells)
+    ev = {'kind': 'table', 'tid': tid, 'caption': t.get('caption') or '',
+          'nrows': n, 'ncols': t.get('ncols'), 'grid': rows, 'row_idx': keep}
+    if len(keep) < n:
+        ev['note'] = (f'共 {n} 行，此处只带表头与引文所在行前后各 {TABLE_AROUND} 行'
+                      + (f'（引文在第 {hit + 1} 行）' if hit >= 0 else '（未定位到引文所在行）')
+                      + f'；row_idx 为所带行在原表中的 0 起行号')
+    if hit < 0 and q and n:
+        ev['quote_row_missing'] = True
+    return ev
+
+
+def build(run: Path, batch_size: int = 32):
+    out_dir = run / 'tasks' / 'out'
+    doc = sc.load(run / 'extract' / 'doc.json', {}) or {}
+    docidx = sc.doc_index(doc)
+    calc_checks = sc.load(run / 'calc' / 'calc_checks.json', None)
+    if calc_checks is None:
+        calc_checks = sc.load(run / 'calc_checks.json', []) or []
+    calc_by_id = {str(c.get('id')): c for c in calc_checks if isinstance(c, dict)}
+    reqs = sc.load(sc.ROOT / 'references' / 'requirements.json', []) or []
+    req_names = {str(r.get('id')): str(r.get('name') or '') for r in reqs if isinstance(r, dict)}
+
+    packets, skipped = [], []
+    for p in sorted(out_dir.glob('*.json')):
+        low = p.stem.lower()
+        if low.startswith(('s5', 's6', 's6b')):
+            continue
+        data = sc.load(p, None)
+        if not isinstance(data, dict):
+            continue
+        task_id = str(data.get('task_id') or p.stem)
+        if isinstance(data.get('candidates'), list):
+            rows = data['candidates']
+        elif isinstance(data.get('rows'), list):
+            rows = sc._adapt_calc_rows(data['rows'], calc_by_id)
+        elif isinstance(data.get('results'), list):
+            rows, _ = sc._adapt_strong_results(data['results'], req_names)
+        else:
+            continue
+        for i, c in enumerate(rows or []):
+            ck = f'{task_id}#{i}'
+            reasons, locs, quote = sc.validate_candidate(c, i, docidx)
+            if reasons:
+                skipped.append({'candidate_key': ck, 'reasons': reasons})
+                continue
+            loc0 = locs[0]
+            ev = (_para_evidence(doc, docidx, loc0, quote) if loc0.startswith('P')
+                  else _table_evidence(doc, loc0, quote))
+            packets.append({
+                'candidate_key': ck, 'task': task_id,
+                'sev': c.get('sev'), 'evi': c.get('evi'), 'confidence': c.get('confidence'),
+                'req_name': c.get('req_name') or '',
+                'loc': locs, 'quote': quote,
+                'detail': c.get('detail') or '', 'suggest': c.get('suggest') or '',
+                'evidence': ev,
+                # 引文不在可见范围（多格拼接、跨行等）：复核者必须读完整表格/段落，不能据残表下结论
+                'quote_outside_evidence': not _quote_visible(ev, quote),
+            })
+
+    pdir = run / 'tasks' / 's5_packets'
+    pdir.mkdir(parents=True, exist_ok=True)
+    for old in pdir.glob('batch*.json'):
+        old.unlink()
+    batches = []
+    for b, start in enumerate(range(0, len(packets), batch_size), 1):
+        chunk = packets[start:start + batch_size]
+        name = f'batch{b:02d}.json'
+        (pdir / name).write_text(json.dumps({'batch': b, 'candidates': chunk}, ensure_ascii=False, indent=1),
+                                 encoding='utf-8')
+        batches.append({'file': f'tasks/s5_packets/{name}', 'count': len(chunk),
+                        'keys': [x['candidate_key'] for x in chunk]})
+    index = {'schema': 'dr-dr/s5-packets@1', 'total': len(packets), 'batch_size': batch_size,
+             'batches': batches, 'skipped_invalid': skipped,
+             'quote_outside_evidence': [x['candidate_key'] for x in packets if x.get('quote_outside_evidence')]}
+    (pdir / 'index.json').write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding='utf-8')
+    n_out = len(index['quote_outside_evidence'])
+    print(f'[build_s5_packets] 候选 {len(packets)} 条 → {len(batches)} 批（每批 ≤{batch_size}）；'
+          f'基础校验未通过 {len(skipped)} 条（不会进入 S5）；'
+          f'引文不在证据可见范围 {n_out} 条（已标 quote_outside_evidence，复核须读完整表/段）')
+    for b in batches:
+        print(f"   {b['file']}: {b['count']} 条")
+    return index
+
+
+def main():
+    ap = argparse.ArgumentParser(description='为 S5 交叉验证生成证据包')
+    ap.add_argument('--run', required=True)
+    ap.add_argument('--batch-size', type=int, default=32)
+    a = ap.parse_args()
+    build(Path(a.run).resolve(), max(1, a.batch_size))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

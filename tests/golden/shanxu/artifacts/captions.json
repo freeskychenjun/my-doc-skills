@@ -1,0 +1,722 @@
+[
+ {
+  "type": "表",
+  "num": "2.1.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0016",
+  "section": "",
+  "raw": "表2.1.1"
+ },
+ {
+  "type": "图",
+  "num": "3.1.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0121",
+  "section": "",
+  "raw": "图3.1.1"
+ },
+ {
+  "type": "图",
+  "num": "3.1.1",
+  "text": "滁州市地理位置图",
+  "is_def": true,
+  "para_idx": "P0123",
+  "section": "",
+  "raw": "图3.1.1  滁州市地理位置图"
+ },
+ {
+  "type": "表",
+  "num": "3.3.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0135",
+  "section": "",
+  "raw": "表3.3.1"
+ },
+ {
+  "type": "表",
+  "num": "3.3.1",
+  "text": "清流河周边地区水文测站基本情况表",
+  "is_def": true,
+  "para_idx": "P0136",
+  "section": "",
+  "raw": "表3.3.1  清流河周边地区水文测站基本情况表"
+ },
+ {
+  "type": "表",
+  "num": "3.3.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0137",
+  "section": "",
+  "raw": "表3.3.2"
+ },
+ {
+  "type": "图",
+  "num": "3.3.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0137",
+  "section": "",
+  "raw": "图3.3.1"
+ },
+ {
+  "type": "表",
+  "num": "3.3.2",
+  "text": "清流河周边地区雨量站网基本情况表",
+  "is_def": true,
+  "para_idx": "P0138",
+  "section": "",
+  "raw": "表3.3.2  清流河周边地区雨量站网基本情况表"
+ },
+ {
+  "type": "图",
+  "num": "3.3.1",
+  "text": "清流河流域及周边水文测站位置图",
+  "is_def": true,
+  "para_idx": "P0141",
+  "section": "",
+  "raw": "图3.3.1  清流河流域及周边水文测站位置图"
+ },
+ {
+  "type": "表",
+  "num": "3.4.1",
+  "text": "～表3.4.2",
+  "is_def": false,
+  "para_idx": "P0148",
+  "section": "",
+  "raw": "表3.4.1～表3.4.2"
+ },
+ {
+  "type": "表",
+  "num": "3.4.3",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0148",
+  "section": "",
+  "raw": "表3.4.3"
+ },
+ {
+  "type": "表",
+  "num": "3.4.3",
+  "text": "山许水库上、下坝址多年平均月流量表",
+  "is_def": true,
+  "para_idx": "P0156",
+  "section": "",
+  "raw": "表3.4.3  山许水库上、下坝址多年平均月流量表"
+ },
+ {
+  "type": "表",
+  "num": "3.5.1",
+  "text": "和图3.5.1",
+  "is_def": false,
+  "para_idx": "P0171",
+  "section": "",
+  "raw": "表3.5.1和图3.5.1"
+ },
+ {
+  "type": "表",
+  "num": "3.5.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0171",
+  "section": "",
+  "raw": "表3.5.2"
+ },
+ {
+  "type": "图",
+  "num": "3.5.1",
+  "text": "董家洼雨量站年最大一日降水量频率曲线",
+  "is_def": true,
+  "para_idx": "P0173",
+  "section": "",
+  "raw": "图3.5.1  董家洼雨量站年最大一日降水量频率曲线"
+ },
+ {
+  "type": "表",
+  "num": "3.5.1",
+  "text": "董家洼雨量站年最大一日设计暴雨成果表",
+  "is_def": true,
+  "para_idx": "P0175",
+  "section": "",
+  "raw": "表3.5.1  董家洼雨量站年最大一日设计暴雨成果表"
+ },
+ {
+  "type": "表",
+  "num": "3.5.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0177",
+  "section": "",
+  "raw": "表3.5.2"
+ },
+ {
+  "type": "表",
+  "num": "3.5.2",
+  "text": "山许水库设计点暴雨成果比较表",
+  "is_def": true,
+  "para_idx": "P0178",
+  "section": "",
+  "raw": "表3.5.2  山许水库设计点暴雨成果比较表"
+ },
+ {
+  "type": "表",
+  "num": "3.5.2",
+  "text": "可知",
+  "is_def": false,
+  "para_idx": "P0180",
+  "section": "",
+  "raw": "表3.5.2可知"
+ },
+ {
+  "type": "表",
+  "num": "3.5.3",
+  "text": "、图3.5.2",
+  "is_def": false,
+  "para_idx": "P0185",
+  "section": "",
+  "raw": "表3.5.3、图3.5.2"
+ },
+ {
+  "type": "图",
+  "num": "3.5.2",
+  "text": "山许水库下坝址设计洪水过程线",
+  "is_def": true,
+  "para_idx": "P0189",
+  "section": "",
+  "raw": "图3.5.2  山许水库下坝址设计洪水过程线"
+ },
+ {
+  "type": "表",
+  "num": "3.5.5",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0197",
+  "section": "",
+  "raw": "表3.5.5"
+ },
+ {
+  "type": "图",
+  "num": "3.5.3",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0197",
+  "section": "",
+  "raw": "图3.5.3"
+ },
+ {
+  "type": "表",
+  "num": "3.5.5",
+  "text": "沙河集水库设计洪水成果",
+  "is_def": true,
+  "para_idx": "P0198",
+  "section": "",
+  "raw": "表3.5.5  沙河集水库设计洪水成果"
+ },
+ {
+  "type": "表",
+  "num": "3.5.6",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0200",
+  "section": "",
+  "raw": "表3.5.6"
+ },
+ {
+  "type": "图",
+  "num": "3.5.3",
+  "text": "沙河集水库历年最大洪峰流量频率曲线",
+  "is_def": true,
+  "para_idx": "P0203",
+  "section": "",
+  "raw": "图3.5.3  沙河集水库历年最大洪峰流量频率曲线"
+ },
+ {
+  "type": "表",
+  "num": "3.5.7",
+  "text": "）",
+  "is_def": false,
+  "para_idx": "P0207",
+  "section": "",
+  "raw": "表3.5.7）"
+ },
+ {
+  "type": "表",
+  "num": "3.5.8",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0210",
+  "section": "",
+  "raw": "表3.5.8"
+ },
+ {
+  "type": "图",
+  "num": "3.5.4",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0210",
+  "section": "",
+  "raw": "图3.5.4"
+ },
+ {
+  "type": "表",
+  "num": "3.5.8",
+  "text": "董家洼雨量站施工期最大一日设计暴雨成果表",
+  "is_def": true,
+  "para_idx": "P0211",
+  "section": "",
+  "raw": "表3.5.8  董家洼雨量站施工期最大一日设计暴雨成果表"
+ },
+ {
+  "type": "图",
+  "num": "3.5.4",
+  "text": "董家洼雨量站施工期最大一日降水量频率曲线",
+  "is_def": true,
+  "para_idx": "P0214",
+  "section": "",
+  "raw": "图3.5.4  董家洼雨量站施工期最大一日降水量频率曲线"
+ },
+ {
+  "type": "表",
+  "num": "3.5.9",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0215",
+  "section": "",
+  "raw": "表3.5.9"
+ },
+ {
+  "type": "表",
+  "num": "3.5.9",
+  "text": "分期设计洪水成果表",
+  "is_def": true,
+  "para_idx": "P0216",
+  "section": "",
+  "raw": "表3.5.9  分期设计洪水成果表"
+ },
+ {
+  "type": "表",
+  "num": "3.7.1",
+  "text": "、图3.7.1～图3.7.2",
+  "is_def": false,
+  "para_idx": "P0223",
+  "section": "",
+  "raw": "表3.7.1、图3.7.1～图3.7.2"
+ },
+ {
+  "type": "表",
+  "num": "3.7.1",
+  "text": "山许水库上、下坝址水位流量关系",
+  "is_def": true,
+  "para_idx": "P0224",
+  "section": "",
+  "raw": "表3.7.1  山许水库上、下坝址水位流量关系"
+ },
+ {
+  "type": "图",
+  "num": "3.7.1",
+  "text": "上坝址水位流量关系",
+  "is_def": true,
+  "para_idx": "P0227",
+  "section": "",
+  "raw": "图3.7.1  上坝址水位流量关系"
+ },
+ {
+  "type": "图",
+  "num": "3.7.2",
+  "text": "下坝址水位流量关系",
+  "is_def": true,
+  "para_idx": "P0230",
+  "section": "",
+  "raw": "图3.7.2  下坝址水位流量关系"
+ },
+ {
+  "type": "表",
+  "num": "3.7.2",
+  "text": "及图3.7.3",
+  "is_def": false,
+  "para_idx": "P0234",
+  "section": "",
+  "raw": "表3.7.2及图3.7.3"
+ },
+ {
+  "type": "表",
+  "num": "3.7.2",
+  "text": "滁县站水位流量关系",
+  "is_def": true,
+  "para_idx": "P0235",
+  "section": "",
+  "raw": "表3.7.2  滁县站水位流量关系"
+ },
+ {
+  "type": "图",
+  "num": "3.7.3",
+  "text": "滁县站水位流量关系",
+  "is_def": true,
+  "para_idx": "P0238",
+  "section": "",
+  "raw": "图3.7.3  滁县站水位流量关系"
+ },
+ {
+  "type": "表",
+  "num": "3.8.2",
+  "text": "山许水库水情自动测报系统土建工程量表",
+  "is_def": true,
+  "para_idx": "P0278",
+  "section": "",
+  "raw": "表3.8.2  山许水库水情自动测报系统土建工程量表"
+ },
+ {
+  "type": "表",
+  "num": "5.2.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0331",
+  "section": "",
+  "raw": "表5.2.1"
+ },
+ {
+  "type": "图",
+  "num": "5.2.1",
+  "text": "和图5.2.2",
+  "is_def": false,
+  "para_idx": "P0331",
+  "section": "",
+  "raw": "图5.2.1和图5.2.2"
+ },
+ {
+  "type": "表",
+  "num": "5.2.1",
+  "text": "山许水库洪水调节计算成果表",
+  "is_def": true,
+  "para_idx": "P0335",
+  "section": "",
+  "raw": "表5.2.1  山许水库洪水调节计算成果表"
+ },
+ {
+  "type": "图",
+  "num": "5.2.1",
+  "text": "山许水库下坝址P=0.05%洪水调洪图",
+  "is_def": true,
+  "para_idx": "P0338",
+  "section": "",
+  "raw": "图5.2.1  山许水库下坝址P=0.05%洪水调洪图"
+ },
+ {
+  "type": "图",
+  "num": "5.2.2",
+  "text": "山许水库下坝址P=1%洪水调洪图",
+  "is_def": true,
+  "para_idx": "P0341",
+  "section": "",
+  "raw": "图5.2.2  山许水库下坝址P=1%洪水调洪图"
+ },
+ {
+  "type": "图",
+  "num": "5.3.1",
+  "text": "滁州市城市给水专项规划（修编）规划范围",
+  "is_def": true,
+  "para_idx": "P0415",
+  "section": "",
+  "raw": "图5.3.1  滁州市城市给水专项规划（修编）规划范围"
+ },
+ {
+  "type": "图",
+  "num": "5.3.2",
+  "text": "给水厂站供水格局图",
+  "is_def": true,
+  "para_idx": "P0433",
+  "section": "",
+  "raw": "图5.3.2  给水厂站供水格局图"
+ },
+ {
+  "type": "表",
+  "num": "5.3.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0458",
+  "section": "",
+  "raw": "表5.3.1"
+ },
+ {
+  "type": "表",
+  "num": "5.3.1",
+  "text": "供水区域经济社会发展预测成果表   （单位：万人",
+  "is_def": true,
+  "para_idx": "P0459",
+  "section": "",
+  "raw": "表5.3.1  供水区域经济社会发展预测成果表   （单位：万人"
+ },
+ {
+  "type": "表",
+  "num": "5.3.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0468",
+  "section": "",
+  "raw": "表5.3.2"
+ },
+ {
+  "type": "表",
+  "num": "5.3.2",
+  "text": "需水量预测成果表    （单位：万m3）",
+  "is_def": true,
+  "para_idx": "P0469",
+  "section": "",
+  "raw": "表5.3.2  需水量预测成果表    （单位：万m3）"
+ },
+ {
+  "type": "表",
+  "num": "5.3.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0479",
+  "section": "",
+  "raw": "表5.3.2"
+ },
+ {
+  "type": "表",
+  "num": "5.4.1",
+  "text": "和图5.4.1",
+  "is_def": false,
+  "para_idx": "P0518",
+  "section": "",
+  "raw": "表5.4.1和图5.4.1"
+ },
+ {
+  "type": "表",
+  "num": "5.4.1",
+  "text": "山许水库下坝址高程～面积～容积关系成果表",
+  "is_def": true,
+  "para_idx": "P0530",
+  "section": "",
+  "raw": "表5.4.1  山许水库下坝址高程～面积～容积关系成果表"
+ },
+ {
+  "type": "图",
+  "num": "5.4.1",
+  "text": "山许水库下坝址高程～面积～容积关系成果图",
+  "is_def": true,
+  "para_idx": "P0534",
+  "section": "",
+  "raw": "图5.4.1  山许水库下坝址高程～面积～容积关系成果图"
+ },
+ {
+  "type": "表",
+  "num": "5.4.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0536",
+  "section": "",
+  "raw": "表5.4.2"
+ },
+ {
+  "type": "表",
+  "num": "5.4.2",
+  "text": "、表5.4.3",
+  "is_def": false,
+  "para_idx": "P0539",
+  "section": "",
+  "raw": "表5.4.2、表5.4.3"
+ },
+ {
+  "type": "表",
+  "num": "5.4.2",
+  "text": "山许水库兴利库容计算成果表",
+  "is_def": true,
+  "para_idx": "P0540",
+  "section": "",
+  "raw": "表5.4.2  山许水库兴利库容计算成果表"
+ },
+ {
+  "type": "表",
+  "num": "6.2.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0578",
+  "section": "",
+  "raw": "表6.2.1"
+ },
+ {
+  "type": "表",
+  "num": "6.2.1",
+  "text": "各行政区社会经济用水指标比较表",
+  "is_def": true,
+  "para_idx": "P0579",
+  "section": "",
+  "raw": "表6.2.1  各行政区社会经济用水指标比较表"
+ },
+ {
+  "type": "表",
+  "num": "6.2.1",
+  "text": "比较可知：",
+  "is_def": false,
+  "para_idx": "P0580",
+  "section": "",
+  "raw": "表6.2.1比较可知："
+ },
+ {
+  "type": "表",
+  "num": "6.2.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0585",
+  "section": "",
+  "raw": "表6.2.2"
+ },
+ {
+  "type": "表",
+  "num": "6.2.2",
+  "text": "各行政区生活用水指标比较表",
+  "is_def": true,
+  "para_idx": "P0586",
+  "section": "",
+  "raw": "表6.2.2  各行政区生活用水指标比较表"
+ },
+ {
+  "type": "表",
+  "num": "6.2.2",
+  "text": "统计数据可知：",
+  "is_def": false,
+  "para_idx": "P0587",
+  "section": "",
+  "raw": "表6.2.2统计数据可知："
+ },
+ {
+  "type": "表",
+  "num": "6.2.3",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0591",
+  "section": "",
+  "raw": "表6.2.3"
+ },
+ {
+  "type": "表",
+  "num": "6.2.3",
+  "text": "各行政区亩均灌溉用水量指标比较表",
+  "is_def": true,
+  "para_idx": "P0592",
+  "section": "",
+  "raw": "表6.2.3  各行政区亩均灌溉用水量指标比较表"
+ },
+ {
+  "type": "表",
+  "num": "6.2.3",
+  "text": "统计数据可以看出：",
+  "is_def": false,
+  "para_idx": "P0593",
+  "section": "",
+  "raw": "表6.2.3统计数据可以看出："
+ },
+ {
+  "type": "表",
+  "num": "16.2.1",
+  "text": "山许水库工程分年投资表",
+  "is_def": true,
+  "para_idx": "P0684",
+  "section": "",
+  "raw": "表16.2.1  山许水库工程分年投资表"
+ },
+ {
+  "type": "表",
+  "num": "16.3.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0724",
+  "section": "",
+  "raw": "表16.3.1"
+ },
+ {
+  "type": "表",
+  "num": "16.3.1",
+  "text": "山许水库工程分年投资表",
+  "is_def": true,
+  "para_idx": "P0725",
+  "section": "",
+  "raw": "表16.3.1  山许水库工程分年投资表"
+ },
+ {
+  "type": "表",
+  "num": "16.3.2",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0743",
+  "section": "",
+  "raw": "表16.3.2"
+ },
+ {
+  "type": "表",
+  "num": "16.3.3",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0745",
+  "section": "",
+  "raw": "表16.3.3"
+ },
+ {
+  "type": "表",
+  "num": "16.3.3",
+  "text": "可知",
+  "is_def": false,
+  "para_idx": "P0745",
+  "section": "",
+  "raw": "表16.3.3可知"
+ },
+ {
+  "type": "表",
+  "num": "16.3.2",
+  "text": "山许水库工程国民经济评价效益费用流量表",
+  "is_def": true,
+  "para_idx": "P0749",
+  "section": "",
+  "raw": "表16.3.2  山许水库工程国民经济评价效益费用流量表"
+ },
+ {
+  "type": "表",
+  "num": "16.3.3",
+  "text": "山许水库工程国民经济评价敏感性分析成果表",
+  "is_def": true,
+  "para_idx": "P0755",
+  "section": "",
+  "raw": "表16.3.3  山许水库工程国民经济评价敏感性分析成果表"
+ },
+ {
+  "type": "表",
+  "num": "16.4.1",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0760",
+  "section": "",
+  "raw": "表16.4.1"
+ },
+ {
+  "type": "表",
+  "num": "16.4.1",
+  "text": "）",
+  "is_def": false,
+  "para_idx": "P0767",
+  "section": "",
+  "raw": "表16.4.1）"
+ },
+ {
+  "type": "表",
+  "num": "16.4.2",
+  "text": "）",
+  "is_def": false,
+  "para_idx": "P0767",
+  "section": "",
+  "raw": "表16.4.2）"
+ },
+ {
+  "type": "表",
+  "num": "16.4.3",
+  "text": "",
+  "is_def": false,
+  "para_idx": "P0767",
+  "section": "",
+  "raw": "表16.4.3"
+ }
+]

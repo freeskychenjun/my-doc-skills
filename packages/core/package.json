@@ -1,0 +1,121 @@
+{
+  "schema": "dr-dr/package@1",
+  "id": "core",
+  "name": "通用校审包",
+  "version": "1.0.0",
+  "phase": "一期",
+  "mandatory": true,
+  "description": "通用校审包：承接旧 design-report-review 的通用口径（语法文字、标准法规、一致性、表格逻辑），并负责统一的证据层、问题单、写回与报告渲染。任何报告都必装。",
+  "applicability": {
+    "doc_types": ["水利工程设计报告", "水利工程审查/评估报告", "其他中文工程技术报告（通用条款）"],
+    "when": "所有 .docx 报告；core 由 run.py 自动加入，不可省略。",
+    "excluded": ["扫描件 PDF（未先 OCR 成 docx）", "纯表格台账", "旧 .doc（请先另存为 .docx）"],
+    "requires": ["Python 3.10+", "python-docx 1.2.0（写回批注/修订所需）"]
+  },
+  "entries": [
+    {
+      "id": "core-grammar",
+      "name": "语法表述检查（8 条）",
+      "legacy_category": "语法表述检查",
+      "requirement_ids": ["gram_001", "gram_002", "gram_003", "gram_004", "gram_005", "gram_006", "gram_007", "gram_008"],
+      "how": ["旧 42 条 findings 重放（legacy42）", "确定性证据 det_suspects / det_numbering", "S4 任务书逐条语义复核"]
+    },
+    {
+      "id": "core-norm",
+      "name": "文字规范性检查（4 条）",
+      "legacy_category": "文字规范性检查",
+      "requirement_ids": ["std_001", "std_002", "std_003", "std_004"],
+      "how": ["deterministic_checks.py 的数值/单位/编号检查", "旧 42 条 findings 重放"]
+    },
+    {
+      "id": "core-standards",
+      "name": "设计标准检查（2 条）",
+      "legacy_category": "设计标准检查",
+      "requirement_ids": ["ds_001", "ds_002"],
+      "how": ["citations.json + references/references_index.json", "旧 42 条 findings 重放"]
+    },
+    {
+      "id": "core-laws",
+      "name": "法律法规检查（2 条）",
+      "legacy_category": "法律法规检查",
+      "requirement_ids": ["lr_001", "lr_002"],
+      "how": ["citations.json + references/references_index.json", "旧 42 条 findings 重放"]
+    },
+    {
+      "id": "core-consistency",
+      "name": "一致性检查（3 条）",
+      "legacy_category": "一致性检查",
+      "requirement_ids": ["cons_001", "cons_002", "cons_003"],
+      "how": ["hydro 包的事实卡跨段/跨表聚类（facts.json）", "旧 42 条 findings 重放", "S5 交叉验证"]
+    },
+    {
+      "id": "core-tables",
+      "name": "表格逻辑关系专项检查（3 条）",
+      "legacy_category": "表格逻辑关系专项检查",
+      "requirement_ids": ["tbl_001", "tbl_002", "tbl_003"],
+      "how": ["deterministic_checks.py 表格合计/异常/逻辑检查 → det_table.json", "旧 42 条 findings 重放"]
+    }
+  ],
+  "legacy_categories": [
+    "语法表述检查",
+    "文字规范性检查",
+    "设计标准检查",
+    "法律法规检查",
+    "一致性检查",
+    "表格逻辑关系专项检查"
+  ],
+  "requirement_ids": [
+    "gram_001", "gram_002", "gram_003", "gram_004", "gram_005", "gram_006", "gram_007", "gram_008",
+    "std_001", "std_002", "std_003", "std_004",
+    "ds_001", "ds_002",
+    "lr_001", "lr_002",
+    "cons_001", "cons_002", "cons_003",
+    "tbl_001", "tbl_002", "tbl_003"
+  ],
+  "checkers": [
+    {
+      "name": "统一抽取",
+      "path": "scripts/extract/extract_docx.py",
+      "kind": "extract",
+      "wired": true,
+      "outputs": ["extract/doc.json", "extract/meta.json", "extract/fulltext.md", "extract/tables.json", "extract/numbers.json", "extract/captions.json", "extract/citations.json", "extract/locators.json"]
+    },
+    {
+      "name": "确定性证据（数值/编号/表格/引文/标准）",
+      "path": "scripts/evidence/deterministic_checks.py",
+      "kind": "deterministic",
+      "wired": true,
+      "outputs": ["extract/det_numbers.json", "extract/det_numbering.json", "extract/det_suspects.json", "extract/det_table.json", "extract/det_citations.json"]
+    },
+    {
+      "name": "快速档证据切片",
+      "path": "scripts/evidence/slice_artifacts.py",
+      "kind": "slicer",
+      "wired": true,
+      "outputs": ["extract/_slices/groupA1.json", "extract/_slices/groupA2.json", "extract/_slices/groupB.json", "extract/_slices/groupC.json", "extract/_slices/groupD.json"]
+    },
+    {
+      "name": "确定性直出结论",
+      "path": "scripts/evidence/det_findings.py",
+      "kind": "deterministic",
+      "wired": true,
+      "outputs": ["extract/det_findings.json"]
+    }
+  ],
+  "auxiliary_checkers": [
+    {"name": "段落质量 lint", "path": "scripts/evidence/lint_paragraphs.py", "wired": false, "note": "一期随包提供，未默认接入 run.py"},
+    {"name": "图表编号检查", "path": "scripts/evidence/check_figures_tables.py", "wired": false, "note": "一期随包提供，未默认接入 run.py"},
+    {"name": "引文/标准引用检查", "path": "scripts/evidence/check_refs.py", "wired": false, "note": "一期随包提供，未默认接入 run.py"},
+    {"name": "参考索引重建", "path": "scripts/evidence/build_reference_index.py", "wired": false, "note": "仅维护 references_index.json 时手工运行"}
+  ],
+  "fact_fields": [],
+  "formulas": [],
+  "prompts": [
+    "templates/prompts/s4_deep_review.md",
+    "templates/prompts/s5_cross_verify.md",
+    "templates/prompts/s6_verify.md"
+  ],
+  "inputs_from": [],
+  "outputs": ["extract/*", "issues.json", "writeback/*", "gate/gate_report.json", "校审报告.html", "校审报告.md"],
+  "notes": "旧 design-report-review 的 42 条口径与黑话清零由 quality_gate 强制；core 覆盖其中 22 条通用条目，其余 20 条归 hydro 包（均为可重放的旧口径）。"
+}

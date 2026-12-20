@@ -1,0 +1,202 @@
+{
+  "schema": "dr-dr/package@1",
+  "id": "hydro",
+  "name": "水利工程深度校审包",
+  "version": "1.0.0",
+  "phase": "一期",
+  "mandatory": false,
+  "description": "hydro 包：在 core 之上叠加事实卡（跨章/跨表一致性）、计算复核（排涝模数与装机容量等）以及旧 42 条中的水文/设计语义条目（常见设计问题、强制性条文）。默认按文件名与正文（word/document.xml）中的水利关键词自动推荐。",
+  "applicability": {
+    "doc_types": [
+      "水利工程设计报告",
+      "治涝/排涝工程报告",
+      "水库、水闸、泵站、堤防、灌区、防洪工程报告"
+    ],
+    "when": "文件名或正文出现 水文/水利/水库/泵站/排涝/涝区/洪水/大坝/水闸/堤防/灌区/水面线/防洪/径流/暴雨/电站/圩 等关键词时自动推荐；也可用 --packages core,hydro 强制启用。",
+    "excluded": [
+      "纯财务/管理类文档（只用 core 即可）"
+    ],
+    "recommend_keywords": [
+      "水文",
+      "水利",
+      "水库",
+      "泵站",
+      "排涝",
+      "涝区",
+      "洪水",
+      "大坝",
+      "水闸",
+      "堤防",
+      "灌区",
+      "水面线",
+      "防洪",
+      "径流",
+      "暴雨",
+      "电站",
+      "圩"
+    ]
+  },
+  "entries": [
+    {
+      "id": "hydro-design",
+      "name": "常见设计问题检查（9 条）",
+      "legacy_category": "常见设计问题检查",
+      "requirement_ids": [
+        "ci_flood_001",
+        "ci_runoff_001",
+        "ci_runoff_002",
+        "ci_stage_001",
+        "ci_stage_002",
+        "ci_water_001",
+        "ci_water_002",
+        "ci_water_003",
+        "ci_drainage_001"
+      ],
+      "how": [
+        "旧 42 条 findings 重放（legacy42）",
+        "S4 证据切片深度复核",
+        "计算复核 calc_checks.json 对排涝模数等条目补证"
+      ]
+    },
+    {
+      "id": "hydro-strong-articles",
+      "name": "强制性条文检查（11 条，受 --strong-articles 开关控制）",
+      "legacy_category": "强制性条文检查",
+      "requirement_ids": [
+        "mp_001",
+        "mp_002",
+        "mp_003",
+        "mp_004",
+        "mp_005",
+        "mp_006",
+        "mp_007",
+        "mp_008",
+        "mp_009",
+        "mp_010",
+        "mp_011"
+      ],
+      "how": [
+        "旧 42 条 findings 重放中的 mp_* 结果",
+        "--strong-articles yes 时额外生成 S4-strong-articles 任务书做逐条对照",
+        "默认不新做逐条强条对照"
+      ]
+    },
+    {
+      "id": "hydro-facts",
+      "name": "事实卡与跨章一致性（23 张：规模/投资/建设内容 12 + 项目身份 5 + 水文成果 6）",
+      "how": [
+        "scripts/facts/facts.py 回扫正文+表格并聚类",
+        "facts.json + fact_conflicts.json",
+        "项目身份与水文成果层只罗列证据、不裁决对错"
+      ]
+    },
+    {
+      "id": "hydro-calc",
+      "name": "计算复核（一期 4 类规则 + 旧表格核算）",
+      "how": [
+        "规则实现位于 scripts/calc/calc_review.py，规则说明见 packages/hydro/formulas.json",
+        "calc_checks.json",
+        "表格合计沿用 deterministic_checks.py 的 det_table.json"
+      ]
+    }
+  ],
+  "legacy_categories": [
+    "常见设计问题检查",
+    "强制性条文检查"
+  ],
+  "requirement_ids": [
+    "mp_001",
+    "mp_002",
+    "mp_003",
+    "mp_004",
+    "mp_005",
+    "mp_006",
+    "mp_007",
+    "mp_008",
+    "mp_009",
+    "mp_010",
+    "mp_011",
+    "ci_flood_001",
+    "ci_runoff_001",
+    "ci_runoff_002",
+    "ci_stage_001",
+    "ci_stage_002",
+    "ci_water_001",
+    "ci_water_002",
+    "ci_water_003",
+    "ci_drainage_001"
+  ],
+  "checkers": [
+    {
+      "name": "事实卡与跨章一致性",
+      "path": "scripts/facts/facts.py",
+      "kind": "facts",
+      "wired": true,
+      "args": [
+        "--extract",
+        "<run>/extract",
+        "--pkg",
+        "hydro",
+        "--out",
+        "<run>/facts"
+      ],
+      "outputs": [
+        "facts/facts.json",
+        "facts/fact_conflicts.json"
+      ]
+    },
+    {
+      "name": "计算复核",
+      "path": "scripts/calc/calc_review.py",
+      "kind": "calc",
+      "wired": true,
+      "args": [
+        "--extract",
+        "<run>/extract",
+        "--out",
+        "<run>/calc"
+      ],
+      "outputs": [
+        "calc/calc_checks.json"
+      ]
+    }
+  ],
+  "auxiliary_checkers": [],
+  "fact_fields": "packages/hydro/fact_fields.json",
+  "formulas": "packages/hydro/formulas.json",
+  "formula_rule_ids": [
+    "drainage_modulus",
+    "installed_capacity_uniform",
+    "installed_capacity_groups",
+    "component_sum_areas"
+  ],
+  "prompt_profiles": {
+    "default": [
+      "templates/prompts/s4_deep_review.md"
+    ],
+    "strong_articles": [
+      "templates/prompts/s4_strong_articles.md"
+    ],
+    "facts": [
+      "templates/prompts/s4_fact_review.md"
+    ],
+    "calc": [
+      "templates/prompts/s4_calc_review.md"
+    ]
+  },
+  "prompts": [
+    "templates/prompts/s4_deep_review.md",
+    "templates/prompts/s4_strong_articles.md",
+    "templates/prompts/s4_fact_review.md",
+    "templates/prompts/s4_calc_review.md"
+  ],
+  "inputs_from": [
+    "core"
+  ],
+  "outputs": [
+    "facts.json",
+    "calc_checks.json",
+    "issues.json 中 source=facts|calc 的条目"
+  ],
+  "notes": "事实卡共 23 张：12 个规模/投资/建设内容数值字段参与冲突判定；项目身份 5 张与水文成果 6 张只罗列证据、不裁决对错。数值字段的 scope_include 与安徽样例耦合，换报告类型可能全部“未提及”，报告会在数值字段多数未命中时给出提示。 数值字段作用域里的 {area} 是事实卡绑定的具名对象名，由 run.py --area 指定（默认“两湖”，即安徽样例）；换报告须给出对象名，不能用“涝区”这类泛词代替（安徽实测会把各排片、各水位带的耕地抽进同一张卡）。"
+}

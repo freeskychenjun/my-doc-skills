@@ -1,0 +1,17 @@
+{
+ "source_run": "安徽两湖涝区项建第2、3、5章",
+ "source_doc": "安徽两湖涝区项建第2、3、5章.docx（超大，1650段98表312KB全文）",
+ "captured": "2026-09-27",
+ "code_version": "v1.4.0（切片内嵌要求清单+分组覆盖自检）",
+ "issues_total": 236,
+ "note": "冻结金标准，只读；更新须重新校准并记录原因",
+ "refreeze_log": [
+  "2026-10-01 v1.4.0：切片重冻结——内嵌 requirements 字段（其余内容与旧冻结版一致）",
+  "2026-10-01 det 召回修复后重冻结：std_001/std_004 新扫描在本文档零命中，判定不变（std_001 符合、std_004 符合、std_003 不符合/12、gram_007 部分符合/2）；4 条 det 直出条目结论文本刷新，issues_total 不变（236）",
+  "2026-12-19 返工 P1.2 深度快照重冻结：fact_fields 扩为 23 张（新增项目身份层 5 字段：工程名称/位置/流域/河流/参证站；水文成果层 6 字段：重现期标准/设计洪峰/设计洪量/径流深/排涝模数/设计水位）；旧 12 张事实卡的 key/value/unit/status/mentions 逐项不变，calc 43 条逐项不变。deep_snapshot.json 随本次合法扩层更新；旧 42 条 findings_golden.json（236 条）未改。"
+ ],
+ "verify_log": [
+  "2026-12-19 事实卡限定词补全（q 组）、约数识别（approx/approx_only）、作用域 {area} 参数化、near_exclude 后复核：安徽 23 张卡 key/value/unit/status/mentions 与 calc 43 条逐项不变，门禁 9 项 PASS；deep_snapshot.json 未改，未重冻结。4 条数字修订候选仍全部降级为批注。",
+  "2026-12-20 S8 两份样例跑完后的回归：最终默认与此前一致（S8 默认关，--open yes 才开）。安徽 fast（复制 anhui-approx 重跑，--semantic-collect）门禁 9/9 PASS、243 条。同日曾短暂把深度模式改成默认开 S8 标准档并回归过 deep（复制 anhui-deep-rework）门禁 10/10 PASS、243 条，S8 只做准备步骤（出规划任务书，无模型调用）；因第二份样例瓦埠湖与一期重复率 0.571 过半（方案 §15.14 止损条件），当天改回默认关。deep_snapshot.json 未改（sha256 前 16 位 40830f04f6d59cd5），未重冻结。同日顺带修了写回独立终检的一处误判：产出没有批注部件时期望 0 条却记成 -1（PostapplyCommentsCountTests）。同日修了两处与 S8 无关的写回缺陷：① 全新目录 --polish yes 的写回终检失败（计划 57 处修订只写入 44 处、接受视图 13 段不一致）——润色收口对保护段仍做了体例改动并留在计划里，而写回对保护段一律不写修订；现在 build_rewrites 并入润色结果时按保护清单过滤并留痕（BuildRewritesProtectTests）。修后安徽全新目录 --polish yes 跑通（写入 44、计划 44、门禁 9/9），_run/anhui-rework（fast + polish yes + --semantic-collect）按原样重跑：243 条、写入 44、批注 243、终检全过、门禁 9/9。② 写回独立终检把“无批注部件”记成 -1 的误判（PostapplyCommentsCountTests）。deep_snapshot.json 全程未改。"
+ ]
+}

@@ -1,0 +1,138 @@
+{
+ "schema": "dr-dr/formula-lib@1",
+ "package": "hydro",
+ "rules": [
+  {
+   "id": "drainage_modulus",
+   "name": "排涝模数复核",
+   "formula": "q = Q / A",
+   "desc": "q—排涝模数(m3/s/km2)；Q—排涝流量(m3/s)；A—排涝面积(km2)。同一句中取流量、面积与文中模数比对；区间模数只校验 Q/A 落在区间内；并列多站（'分别为…和…，均为…'）按顺序逐站配对。容许误差取文中模数所标小数位的 0.5 个末位（修约容差）。",
+   "example": "5 ÷ 21 = 0.238，而文称 0.33（2位小数）→ 偏差 0.092 > 0.005 → fail"
+  },
+  {
+   "id": "installed_capacity_uniform",
+   "name": "总装机=台数×单机功率",
+   "formula": "P_total = N × P_unit",
+   "desc": "仅当同一句中只有一种单机容量时适用（多种单机容量由 installed_capacity_groups 处理）；容许误差 0.5 kW。",
+   "example": "5 × 630 = 3150 ✓"
+  },
+  {
+   "id": "installed_capacity_groups",
+   "name": "总装机=Σ(台数×单机功率)",
+   "formula": "P_total = Σ n_i × P_i",
+   "desc": "同一句出现两组及以上 'N台…（单机容量为P kW）' 时，按各组求和；容许误差 0.5 kW。",
+   "example": "4×155 + 4×160 = 1260，而文称 1280 → fail"
+  },
+  {
+   "id": "component_sum_areas",
+   "name": "分项治理面积合计复核",
+   "formula": "A_total = Σ A_i",
+   "desc": "同一段先给总数再给 '其中…治理总面积A1、…治理总面积A2' 时，校验分项和与总数按所标精度修约一致。",
+   "example": "726.8 + 53.86 = 780.66 ≈ 781（整数修约）✓"
+  },
+  {
+   "id": "table_totals",
+   "name": "表格合计行复核（沿用旧口径）",
+   "formula": "合计 = Σ 分项",
+   "desc": "由 scripts/evidence/deterministic_checks.py 的表格核算器完成，产物 det_table.json；本脚本在其摘要中引用，不重复计算。",
+   "example": "见 det_table.json"
+  },
+  {
+   "id": "formula_drainage_discharge",
+   "name": "排涝流量复核（Q=q·F）",
+   "formula": "Q = q × F",
+   "impl": "scripts/calc/formula_lib.py:drainage_discharge",
+   "desc": "排涝模数 q(m3/s/km2)×排涝面积 F(km2)；面积单位支持万亩/公顷等按 numeric_units 换算到 km2。输入缺单位时用默认单位。",
+   "example": "q=0.8 m3/s/km2，F=100 km2 → Q=80 m3/s"
+  },
+  {
+   "id": "formula_volume_flow_time",
+   "name": "洪量复核（W=Q·T）",
+   "formula": "W = Q × T",
+   "impl": "scripts/calc/formula_lib.py:volume_flow_time",
+   "desc": "Q(m3/s)×T(h)×3600=W(m3)；结果单位可用 stated_unit 写 万m³/亿m³/10⁴m³ 等，由 numeric_units 换算后与文中值比较。",
+   "example": "Q=100 m3/s，T=24 h → W=8.64e6 m3=864 万m³"
+  },
+  {
+   "id": "formula_runoff_depth",
+   "name": "径流深复核（R=W/F）",
+   "formula": "R = W / F",
+   "impl": "scripts/calc/formula_lib.py:runoff_depth",
+   "desc": "径流量 W(m3)÷面积 F(km2)→径流深 R(mm)（W/(F×1000)）；W 可用 万m³/亿m³，R 可用 mm/m。",
+   "example": "W=1.0e8 m3，F=100 km2 → R=1000 mm"
+  },
+  {
+   "id": "formula_runoff_coefficient",
+   "name": "径流系数复核（α=R/P）",
+   "formula": "α = R / P",
+   "impl": "scripts/calc/formula_lib.py:runoff_coefficient",
+   "desc": "径流深 R 与降雨量 P 同量纲（默认 mm）相除得系数；stated_unit 写 % 时按百分数比较（换系数用 numeric_units 的 ratio 系数）。",
+   "example": "R=400 mm，P=1000 mm → α=0.4（stated_unit=% 时显示 40）"
+  },
+  {
+   "id": "formula_peak_modulus",
+   "name": "洪峰模数复核（Q/F）",
+   "formula": "Q / F",
+   "impl": "scripts/calc/formula_lib.py:peak_modulus",
+   "desc": "洪峰流量 Q(m3/s)÷面积 F(km2)→洪峰模数(m3/s/km2)。",
+   "example": "Q=800 m3/s，F=100 km2 → 8 m3/s/km2"
+  },
+  {
+   "id": "formula_frequency_period",
+   "name": "频率—重现期换算（P=1/T）",
+   "formula": "P = 1 / T",
+   "impl": "scripts/calc/formula_lib.py:frequency_period",
+   "desc": "T 为重现期(年)；默认结果是小数频率（如 T=20 → 0.05），stated_unit 写 % 时换算为百分数（5）比较。",
+   "example": "T=20 年 → P=0.05=5%"
+  },
+  {
+   "id": "formula_component_sum",
+   "name": "分项求和复核（Σ）",
+   "formula": "S = Σ x_i",
+   "impl": "scripts/calc/formula_lib.py:component_sum",
+   "desc": "输入分项各自可带单位，统一换算到 stated_unit/result_unit 后求和；与逐字段的单位换算共用 numeric_units 系数。",
+   "example": "50 万亩 + 250 km2（stated_unit=km2）→ 333.333+250=583.333 km2"
+  },
+  {
+   "id": "formula_share",
+   "name": "占比复核（部分/合计）",
+   "formula": "share = x / total",
+   "impl": "scripts/calc/formula_lib.py:share",
+   "desc": "x 与 total 同量纲（两输入各自可带单位，自动换算）；默认 stated_unit=% 时按百分数比较；stated_unit=1 时按小数比值。",
+   "example": "x=23.5 万亩，total=235 万亩 → share=10%"
+  },
+  {
+   "id": "formula_unit_conversion",
+   "name": "通用单位换算复核",
+   "formula": "target = value × factor",
+   "impl": "scripts/calc/formula_lib.py:unit_conversion",
+   "desc": "同量纲按 numeric_units.UNITS 的基准系数换算：万m³/亿m³/10⁴m³ 互转，km² 与万亩（1 km²=0.15 万亩；万亩→km² ×1/0.15），m³/s 与 L/s（1 m³/s=1000 L/s）等。未知/跨量纲显式失败。",
+   "example": "1.5 km2 → 0.225 万亩；2 m3/s → 2000 L/s"
+  },
+  {
+   "id": "custom_expression",
+   "name": "E1-自定义",
+   "formula": "受限四则表达式（+ - * / 与括号、数字常量、变量名）",
+   "impl": "scripts/calc/formula_lib.py:safe_eval",
+   "desc": "库外公式由模型给出表达式，脚本用 AST 白名单求值：仅允许数字常量、变量名、加减乘除、一元正负号与括号；拒绝函数调用/属性/幂/比较/下标/字符串等。结果在 calc_checks 里 rule=custom_expression、rule_name='E1-自定义'、evidence_label='E1-自定义'。输入值本脚本复算，模型不得直接下偏差结论。",
+   "example": "expr='(W-V)/8.64'，W=153，V=48 → 12.152777… 与文中 12.2 比较"
+  }
+ ],
+ "tolerance_notes": "已有规则（排涝模数等）沿用原容差；新增公式类默认按文中值末位 ±1；命题可显式给 tolerance 或 tolerance_rel（简化公式如三角形过程线可放宽到 0.10，报告须写明）。E1-自定义只做数值复算，仍受 P0 三检验：未通过唯一性/合理性区间/无新矛盾的数字自动修订一律降级批注。",
+ "proposition_schema": {
+  "schema": "dr-dr/calc-proposition@1",
+  "file": "<run>/calc_propositions.json（须位于 run 目录；calc_review 自动读取，也可 --propositions 显式给）",
+  "fields": {
+   "formula": "内置 formula id 或别名（见 rules[].id / 公式字样），或自定义表达式字符串（也可用 expr 字段）",
+   "inputs": "变量对象：{Q: 100} 或 {Q:{value:100,unit:'m3/s',loc:'P0123'}}；缺单位用公式默认单位",
+   "stated": "文中声明的数值（本脚本与之比较）；缺省时只做复算留存、status=skip",
+   "stated_unit / unit": "文中值单位（也是期望结果单位；结果用 numeric_units 换算到此单位后比较）",
+   "loc": "问题段落 pid 字符串或数组，须为 doc.json 中存在的 pid",
+   "quote": "原文片段（<=240 字，供问题单核对定位）",
+   "subject": "对象/站名（可选）",
+   "tolerance / tolerance_rel": "可选；缺省按 stated 末位 ±1；简化公式可给 tolerance_rel=0.10",
+   "component_sum": "inputs 可写 {A:.., B:.., ...} 或 {items:[...]}；result_unit/stated_unit 指定求和目标单位",
+   "unit_conversion": "inputs {value:1.5} 或 {x:1.5}，另给 from_unit 与 to_unit；或用 stated_unit 作目标单位"
+  }
+ }
+}

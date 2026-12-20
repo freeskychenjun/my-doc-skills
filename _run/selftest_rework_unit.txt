@@ -1,0 +1,18 @@
+test_model_candidate_rescan_accepts_only_verbatim_quote_and_does_not_double_count (__main__.FactCandidateTests.test_model_candidate_rescan_accepts_only_verbatim_quote_and_does_not_double_count) ... ok
+test_two_pass_union_adds_new_evidence_once (__main__.FactCandidateTests.test_two_pass_union_adds_new_evidence_once) ... ok
+test_custom_expression_evaluated_by_script (__main__.FormulaLibTests.test_custom_expression_evaluated_by_script) ... ok
+test_required_formula_family (__main__.FormulaLibTests.test_required_formula_family) ... ok
+test_unsafe_expression_rejected (__main__.FormulaLibTests.test_unsafe_expression_rejected) ... ok
+test_fact_majority_100_to_127_fails_only_plausibility (__main__.NumericGuardTests.test_fact_majority_100_to_127_fails_only_plausibility) ... ok
+test_four_number_candidates_downgraded_not_revised (__main__.NumericGuardTests.test_four_number_candidates_downgraded_not_revised) ... ok
+test_gate_report_has_all_seven_checks (__main__.NumericGuardTests.test_gate_report_has_all_seven_checks) ... ok
+test_independent_gate_recheck_passes_and_rejects_forced_revise (__main__.NumericGuardTests.test_independent_gate_recheck_passes_and_rejects_forced_revise) ... ok
+test_polish_revisions_and_comments_are_verified_in_docx (__main__.PolishIntegrationTests.test_polish_revisions_and_comments_are_verified_in_docx) ... ok
+test_qixing_rework_gate_passed (__main__.QixingRunTests.test_qixing_rework_gate_passed) ... ok
+test_probe_fixture (__main__.SemanticCollectorTests.test_probe_fixture) ... ok
+test_anhui_blocks_cover_and_respect_limits (__main__.SplitChaptersTests.test_anhui_blocks_cover_and_respect_limits) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 1.212s
+
+OK

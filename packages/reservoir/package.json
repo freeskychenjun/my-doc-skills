@@ -1,0 +1,76 @@
+{
+ "schema": "dr-dr/package@1",
+ "id": "reservoir",
+ "name": "水库工程检查包",
+ "version": "0.1.0",
+ "phase": "一期（事实卡）",
+ "mandatory": false,
+ "description": "reservoir 包：在 core+hydro 之上叠加水库特征参数事实卡（集雨面积、总库容、特征水位、坝顶高程、坝高、堰顶高程、灌溉面积），做跨章一致性核对；洪峰、洪水标准、径流量只罗列。",
+ "applicability": {
+  "doc_types": [
+   "水库改造提升/除险加固报告",
+   "水库工程规划/可行性研究/初步设计报告",
+   "大坝安全评价相关章节"
+  ],
+  "when": "文件名含“水库/大坝”，或正文“水库”出现 ≥15 次且不少于“排涝”的两倍时自动推荐；也可 --packages core,hydro,reservoir 强制启用。",
+  "excluded": [
+   "排涝/泵站/堤防类报告（顺带提到水库的不算）"
+  ],
+  "recommend_keywords": [
+   "水库",
+   "大坝"
+  ]
+ },
+ "entries": [
+  {
+   "id": "reservoir-facts",
+   "name": "水库特征参数事实卡（16 张：特征参数 12 + 水文成果 4）",
+   "how": [
+    "scripts/facts/facts.py --pkg hydro,reservoir 合并回扫",
+    "facts.json / fact_conflicts.json",
+    "特征参数冲突 → 批注（comment_on_conflict）；水文成果只罗列证据、不裁决"
+   ]
+  }
+ ],
+ "legacy_categories": [],
+ "requirement_ids": [],
+ "checkers": [
+  {
+   "name": "事实卡（多包合并）",
+   "path": "scripts/facts/facts.py",
+   "kind": "facts",
+   "wired": true,
+   "args": [
+    "--extract",
+    "<run>/extract",
+    "--pkg",
+    "hydro,reservoir",
+    "--out",
+    "<run>/facts"
+   ],
+   "outputs": [
+    "facts/facts.json",
+    "facts/fact_conflicts.json"
+   ]
+  }
+ ],
+ "auxiliary_checkers": [],
+ "fact_fields": "packages/reservoir/fact_fields.json",
+ "prompt_profiles": {
+  "default": [
+   "templates/prompts/s4_deep_review.md"
+  ]
+ },
+ "prompts": [
+  "templates/prompts/s4_deep_review.md"
+ ],
+ "inputs_from": [
+  "core",
+  "hydro"
+ ],
+ "outputs": [
+  "facts.json 中 layer=水库特征参数/水库水文成果 的卡片",
+  "issues.json 中 source=facts 的条目"
+ ],
+ "notes": "一期只有事实卡，没有公式：库容曲线内插、调洪演算、坝顶超高这类关系输入分散在表格与多段之间，确定性规则做不可靠，交给待复核计算命题与 S4。字段与排除规则按溪山水库报告实测校准；换一座水库的报告如出现多对象（主坝/副坝）取值，需按对象拆字段。"
+}

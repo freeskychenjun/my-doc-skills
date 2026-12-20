@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "design-report-deep-review S4/S5 候选问题提案（非自动并入）",
+  "type": "object",
+  "required": ["task_id", "candidates"],
+  "properties": {
+    "task_id": {"type": "string"},
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pkg", "sev", "evi", "loc", "quote", "detail", "suggest", "fix", "confidence"],
+        "properties": {
+          "pkg": {"enum": ["core", "hydro"]},
+          "req": {"type": "string"},
+          "req_name": {"type": "string"},
+          "sev": {"enum": ["A", "B", "C"]},
+          "evi": {"enum": ["E1", "E2", "E3", "E4"]},
+          "loc": {"type": "string"},
+          "quote": {"type": "string", "maxLength": 240},
+          "detail": {"type": "string"},
+          "suggest": {"type": "string"},
+          "fix": {"enum": ["comment", "revise"]},
+          "confidence": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "disputes": {"type": "array", "items": {"type": "object"}}
+  }
+}

@@ -1,0 +1,1 @@
+{"task_id": "S6-verify", "verified": [{"candidate_key": "S4-probe#6", "ok": false, "note": "fail"}, {"candidate_key": "S4-probe#0", "ok": true, "note": "ok"}]}

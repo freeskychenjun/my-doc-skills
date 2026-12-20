@@ -1,0 +1,204 @@
+# 自测记录（一期 · 返工版，2026-12-19）
+
+环境：Windows；`C:\Python314\python.exe`（Python 3.14.0）；`python-docx==1.2.0`。以下命令均在 skill 根目录 `D:\Claude Code\design-report-deep-review` 执行（`python` 指向该解释器）。源 docx、两个旧 skill、`tests/golden/` 只读；运行产物全部在 `_run/`。原始输出文件同步在 `tests/selftest_*`。
+
+## 0. 结果总览
+
+| 验证 | 结果 |
+|---|---|
+| 安徽两湖主测 `_run/anhui-rework`（fast + 金标准重放 + `--polish yes`） | **run 退出 0；门禁 7/7 PASS** |
+| 七星水库第二样例 `_run/qixing-rework`（无 golden，`--polish yes`） | **run 退出 0；门禁 PASS（3 PASS + 2 N/A）** |
+| 安徽深度档 `_run/anhui-deep-rework`（deep + 强条任务书，不润色） | **run 退出 0；门禁 8/8 PASS（含 deep_chapters）** |
+| 语义回收端到端冒烟 `_run/anhui-semantic-smoke`（加 `--semantic-collect`，无 polish） | **run 退出 0；门禁 7/7 PASS；issues 243→244** |
+| `tests/test_rework.py` 13 项 | **13/13 OK**；日志 `_run/selftest_rework_unit.txt` |
+| `tests/shanxu_product_regression.py`（无源 docx，只产物级） | **退出 0，PASS**；输出 `tests/selftest_shanxu_output.txt` |
+
+## 1. 安徽两湖：一键 fast 全流程（验收主测）
+
+```powershell
+python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两湖涝区项建第2、3、5章.docx" `
+  --out _run/anhui-rework --yes --golden tests/golden/anhui `
+  --legacy-findings tests/golden/anhui/findings_golden.json --polish yes
+python -X utf8 scripts/quality_gate.py --run _run/anhui-rework --golden tests/golden/anhui
+```
+
+实测：`run_config.json`：`exit_code=0`、`mode=fast`、`polish=true`、`strong_articles=false`、`golden=tests/golden/anhui`。文件摘要：
+
+| 项 | 实测值 |
+|---|---|
+| 抽取 `extract/meta.json` | 1650 段 / 98 表（`doc.json` 的 `paragraphs`/`tables` 同） |
+| 事实卡 `facts.json` | **23 张**：consistent 4、conflict_majority 1、conflict_tie 3、single 4、identity 5、reference_multi 5、no_mention 1；layer：规模参数 5 字段、投资 1、建设内容 6、项目身份 5、水文成果 6 |
+| 计算 `calc_checks.json` | 43 条：pass 19 / fail 3 / skip 21 |
+| 问题单 `issues.json` | 243 = legacy42 236 + facts 4 + calc 3；严重度 A27/B39/C177；修复 comment 243 / **revise 0** |
+| 旧 findings 保留 | legacy_original=236、legacy_excluded=0（`legacy_issues_preserved` PASS） |
+| 数字语义护栏 `numeric_guard_report.json` | **evaluated 4 / passed 0 / downgraded 4**；每条的 `numeric_guard.checks` 有唯一性/合理性/后矛盾三项与理由 |
+| 写回 `writeback/verify_report.json` | `ok=true`；`revise_issues=0`；`revisions_written=58=expected_total`（**全部 `POL-*` 润色体例修订**）；`comments_written=243=expected_total`；`numeric_removed={}`、`numeric_added={}`、`numeric_extra=[]`、`zero_new=0`；接受/拒绝视图不一致均 0；`w:ins=91`、`w:del=101`（跨 run 拆分） |
+| 润色 `polish/polish_summary.json` | `status=complete`、`pass_engine=lint_auto_fix_deterministic`、parts=6、final_total=1113、changed=58、flagged=0、paren_mode=full → `polish_revisions=58`、`polish_flag_only_comments=0` |
+| 报告 | `校审报告.html`、`校审报告.md`（同一 issues） |
+| 任务书 | fast 9 份（S4 groupA1/A2/B/C/D、facts、calc、S5、S6） |
+
+### 四条数字候选的最终处置（P0）
+
+| issue / 位置 | 原候选 | ①唯一性 | ②合理性 | ③无新矛盾 | 最终 |
+|---|---|---|---|---|---|
+| I0237 P0112 耕地 | 100→127（事实多数派 4:1） | 过 | 不过：事实多数派无明确区间来源 | 过 | comment，带三修法 |
+| I0241 P0235 排涝模数 | 0.33→0.24 | 不过（0.33 另见 P0238/P0310/P0940；0.24 无同值佐证） | 不过（无法定重现期/农田城镇） | 不过（原值仍见 P0238/P0310/P0940） | comment |
+| I0242 P0285 排涝模数 | 0.88→1.66 | 不过（0.88 另见 P0315；1.66 无佐证） | 不过 | 不过（P0315） | comment |
+| I0243 P0993 装机分组 | 1280→1260 | 不过（1280 另见 P0293；1260 无佐证） | 不过（无区间来源） | 不过（P0293） | comment |
+
+- 每条的 `suggest` 写三种修法（改文中值/改输入 A/改输入 B）及各自复算值/定位/依据。如 I0241：改文为 0.24（5÷21=0.2381）；或面积改 15.15km²；或流量改 6.93m³/s。I0242：面积 32.74÷0.88=37.2km² 或流量 0.88×19.68=17.32m³/s。I0243：改两组单机功率 160/165kW 等。
+- 因此最终没有任何数字写入（`numeric_removed/numeric_added={}`），`numeric_extra=[]`、`zero_new=0`。这不是“修订数误为 0”，而是三检验全部未通过后的有意降级；原始候选/证据保留供人工选。
+- 事实多数派现在也不能直接改正文：`_check_plausibility` 对事实多数派及除排涝模数外的规则视为无依据来源 → 不过。`tests/test_rework.py` 断言了 I0237 仅 ② 不过，以及强改 I0241 为 revise 会被独立 `verify_guard` 拦下（证明门禁不信任自述）。
+
+### 门禁原始输出（与 `tests/selftest_gate_output.txt` 相同）
+
+```text
+==============================================================
+ design-report-deep-review 质量门禁  PASS
+==============================================================
+[PASS] 旧 review 五项回归门禁（覆盖/判定/数量/反幻觉/黑话）
+       [4] 反幻觉抽查：采样 40 条，原文片段失败 0，loc 不存在 0 / [5] 机器黑话残留：0 / ==== 回归门禁 PASS ====
+[PASS] 确定性产物/切片回归（预期变更已显式豁免）
+       [artifacts] _slices/groupC.json    内容有差异（豁免） / [artifacts] _slices/groupD.json    内容有差异（豁免） / ==== artifacts 比对 PASS ====
+[PASS] 每条 issue 的原文片段都能在文档中找到
+       核对 243 条：{'body': 240, 'textbox': 2, 'table': 1}；找不到 0 条
+[PASS] 数字修订机械护栏（单点替换/依据批注/两遍一致/终检数字清单）
+       应修订 0 条，单点替换通过 0 条；错误 0: []
+[PASS] 数字修订语义护栏（三检验：唯一判定/合理性区间/修订后无新矛盾）
+       审查 fix=revise 0 条；降级批注 4 条带三种修法；语义护栏错误 0
+[PASS] 事实卡/计算复核输出快照一致
+       facts 23 张，calc 43 条；基线 tests/golden/anhui/deep_snapshot.json
+[PASS] 旧 42 条问题全部保留（不静默丢条）
+       旧金标准 issues 236 条 → 新问题单 legacy42 236 条（禁止丢失；可补充）
+--------------------------------------------------------------
+gate report: D:\Claude Code\design-report-deep-review\_run\anhui-rework\gate\gate_report.json
+```
+
+说明：`legacy_five` PASS 来自旧金标准 236 条重放+旧回归；`artifacts` 只豁免已登记的 7 项旧产物预期差异（`fulltext.md,numbers.json,det_citations.json,groupA1,groupA2,groupC,groupD`）。旧 42 条不等于新脚本重判。完整门禁 JSON 见 `_run/anhui-rework/gate/gate_report.json`。
+
+## 2. 七星水库：第二份可跑样例（无 golden，冒烟）
+
+```powershell
+python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\0七星水库放空评估报告（审定稿）.docx" `
+  --out _run/qixing-rework --yes --polish yes
+python -X utf8 scripts/quality_gate.py --run _run/qixing-rework
+```
+
+实测：退出码 0；`run_config.json`：`exit_code=0`、`polish=true`、`golden=""`。417 段 / 41 表；**facts 23**（identity 5、reference_multi 2、no_mention 16）；**calc 2 条均为 skip**；issues 2 条（均为 comment，C 级；无旧 findings 金标准，来自确定性旧检查直出）；`revise_issues=0`；润色 final_total 219、changed 21（`pass_engine=lint_auto_fix_deterministic`）→ `revisions_written=21`（全 `POL-*`）、`comments_written=2`、接受/拒绝视图不一致 0、`numeric_extra=[]`、`zero_new=0`。文件名是“七星水库放空评估报告”，正文工程名可为其他名；以原文事实卡为准。
+
+门禁原始输出（`tests/selftest_gate_qixing_output.txt`）：
+
+```text
+==============================================================
+ design-report-deep-review 质量门禁  PASS
+==============================================================
+[N/A ] 旧 review 五项回归门禁
+       无 --golden，仅通用门禁
+[PASS] 每条 issue 的原文片段都能在文档中找到
+       核对 2 条：{'body': 2}；找不到 0 条
+[PASS] 数字修订机械护栏（单点替换/依据批注/两遍一致/终检数字清单）
+       应修订 0 条，单点替换通过 0 条；错误 0: []
+[PASS] 数字修订语义护栏（三检验：唯一判定/合理性区间/修订后无新矛盾）
+       审查 fix=revise 0 条；降级批注 0 条带三种修法；语义护栏错误 0
+[N/A ] 事实卡/计算复核输出快照一致
+       未提供 --deep-baseline
+--------------------------------------------------------------
+gate report: D:\Claude Code\design-report-deep-review\_run\qixing-rework\gate\gate_report.json
+```
+
+**N/A 不算通过**：七星没有旧 findings 金标准/深度基线，不能宣称旧 42 条或快照回归通过；它证明通用流程在第二份文档上可跑。初次冒烟发现并修复了 verify 对 `w:tab` 等 Word 特殊节点漏计的问题（现 `views()` 已补齐 tab/ptab/br/cr/noBreakHyphen 折算并区分接受/拒绝视图）。
+
+## 3. 安徽深度档（切章 + 强条任务书）
+
+```powershell
+python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两湖涝区项建第2、3、5章.docx" `
+  --out _run/anhui-deep-rework --yes --mode deep --strong-articles yes `
+  --golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json
+```
+
+实测：退出码 0；门禁 **8/8 PASS**（fast 7 项 + `deep_chapters`）。issues 243 同主测全 comment、facts 23、calc 43 相同；不润色 → `revisions_written=0`、`comments_written=243`、视图不一致 0。`tasks/index.json` 任务书 32 份（27 个 `S4-deep-CHxx` + facts + calc + 强条 + S5 + S6）。`tasks/chapters/index.json` 的 validation：`ok=true`、blocks 27、paragraphs 1650、tables_covered 98、tables_orphan 0、max_paragraphs 339/400、max_bytes 81379/122880。即原单块 1245 段/202KB 的 CH03 已按二/三级标题切小。
+
+`deep_chapters` 门禁原文（完整输出见 `tests/selftest_gate_deep_output.txt`）：
+
+```text
+[PASS] deep 档章节切分（按二级/三级标题；单块≤400段且≤120KB；段落/表格不重不漏）
+       块数 27；覆盖段落 1650、表格 98；最大段数 339/400，最大文件 81379/122880 字节；错误 0
+```
+
+`--strong-articles yes` 只新增 11 条强制条文摘录的对照任务书，由模型/人判，脚本不自动判合规。任务书存在不等于语义审查完成。
+
+## 4. 语义提案回收端到端冒烟（P1.1）
+
+`_run/anhui-semantic-smoke` 的 `tasks/out` 预置一条**测试用** S4 候选（quote=`两湖涝区属于淮河中游南部丘陵区`，loc=P0006，非正式审查结论）+ S5 `keep` + S6 `ok=true`，然后：
+
+```powershell
+python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两湖涝区项建第2、3、5章.docx" `
+  --out _run/anhui-semantic-smoke --yes --golden tests/golden/anhui `
+  --legacy-findings tests/golden/anhui/findings_golden.json --semantic-collect --polish no
+```
+
+实测退出码 0，门禁 7/7 PASS；`issues=244`（多出 `I0244`，`source=semantic`、`fix=comment`）；quotes 核对 244 条（body 241/textbox2/table1）找不到 0；`comments_written=244`、`revisions_written=0`。该测试条只用于证明 `tasks/out → 回扫验真/去重/S5/S6 → issues.json → 批注 docx/报告/门禁` 的接入，**不进**正式 `anhui-rework` 的 243 条。原始 gate：`_run/anhui-semantic-smoke/gate/gate_report.json`。不加 `--semantic-collect` 时此步骤完全不发生。
+
+可重复的 fixture 级测试在 `tests/test_rework.py::SemanticCollectorTests`：`tests/fixtures/semantic_probe_inputs` 的 8 条候选 → accepted 2、suggestions 6（duplicate1/invalid1/low_confidence1/pass_conflict2/rejected_by_s6 1），生成 I0002/I0003 两条 comments，建议数 6。
+
+## 5. 新增单元/集成自测 `tests/test_rework.py`（13 项）
+
+```powershell
+python -X utf8 tests/test_rework.py -v
+# 退出码 0：Ran 13 tests，OK（日志 _run/selftest_rework_unit.txt）
+```
+
+覆盖：
+- NumericGuard：4 条候选降级且 revise=0、I0237 仅 ② 不过、三修法关键词、`verify_guard` 对原单出 errors=[]、强行把 I0241 改回 revise 必报“无法唯一判定错数”、gate 7 项 id 齐。
+- FormulaLib：排涝流量、W=Q·T、R=W/F、α=R/P、Q/F、P=1/T、km²→万亩换算、share、component_sum 全部 pass；`(W-V)/8.64` 自定义表达式 pass（E1-自定义）；`__import__(...)` 与 `2 ** 8` 被 `SafeExprError` 拒（“不支持的语法节点”）。
+- SemanticCollector：探针计数/状态/ID/quote/fix 断言。
+- SplitChapters：安徽 blocks 用 `split_chapters.split_document` + `validate_blocks`：覆盖段/表、无越限，max_paragraphs≤400、max_bytes≤122880。
+- FactCandidate：安徽工程名称 P0024 已被确定性正则抽到；pass1 同候选+一条不存在引文、pass2 同候选 → `accepted=[T,F,T]`、`appended=[F,F,F]`，第一/三条 `confirmed_already_present`，第二条 `quote_not_found`；mention 数不增，未混入 model_candidate_confirmed。合成文本 `本工程位于新安江右岸支流练江上游` 的两遍候选仅首条新增（`appended=True`），第二条去重，最终该字段只有 1 条 model_candidate_confirmed。
+- PolishIntegration：verify `ok=true`、`revise_issues=0`、`polish_revisions>0`、修订/批注 expected-write 相等、接受/拒绝 mismatch 0、numeric_extra[]、zero_new0。
+- QixingRun：gate passed、legacy_five N/A（不冒充回归）、quotes/semantic guard PASS、run_config exit0。
+
+## 6. 山许：只做冻结产物级回归（无源 docx）
+
+本机未找到山许源 `.docx`；按约定不重新抽取/不重算 facts/calc/写回，只跑：
+
+```powershell
+python tests/shanxu_product_regression.py
+```
+
+实测退出 0、PASS（完整输出 `tests/selftest_shanxu_output.txt`，JSON `_run/shanxu-product/shanxu_product_regression.json`）：
+
+```text
+det_table.json           identical diff=0
+det_citations.json       diff      diff=3
+det_numbers.json         identical diff=0
+det_numbering.json       identical diff=0
+det_suspects.json        identical diff=0
+_slices/groupA1.json     identical diff=0
+_slices/groupA2.json     identical diff=0
+_slices/groupB.json      identical diff=0
+_slices/groupC.json      identical diff=0
+_slices/groupD.json      diff      diff=4
+已登记序号偏移 7 处（均断言 新=旧-1）；未登记差异 0 处
+冻结 findings：42 条要求，126 条 issue（只读计数，不重跑）
+PASS
+```
+
+只比 10 个可重算文件；7 处差异均为新 `references_index` 整体前移 1 导致（`det_citations` 3 + groupD 4），语义/命中文本一致。**没有**重算/比对 fulltext、tables、numbers、det_findings、facts/calc/写回/报告——山许不是全链路通过。
+
+## 7. 快照基线维护（P1.2 正当扩层）
+
+- `_run/anhui-rework` 的 facts/calc 通过 `deep_snapshot`。本次 `tests/golden/anhui/deep_snapshot.json` 由旧 12 张事实卡更新为 23 张：旧 12 张 `key/value/unit/status/mentions` 逐项未变；新增项目身份 5 + 水文成果 6；calc 43 条逐项未变；`findings_golden.json` 236 条未改。原因明确写入 `tests/golden/anhui/golden_meta.json` 的 `refreeze_log`，`golden_meta.json` 可正常 JSON 解析。不是为了让门禁放水改数。
+- 显式维护入口（本次自测没有改第二遍基线；正常 `run.py` 从不写基线）：
+  ```powershell
+  python scripts/quality_gate.py --run _run/anhui-rework --golden tests/golden/anhui `
+    --deep-baseline tests/golden/anhui/deep_snapshot.json `
+    --write-deep-baseline _run/anhui-rework/gate/deep_snapshot_check.json
+  ```
+  这会验证 7 项并把当前快照写 `_run/` 副本；只有把 `--write-deep-baseline` 指向 golden 才是维护者显式重冻结，禁止为过门自动调用。`--write-deep-baseline` 是否用绝对路径均可。本次实测该命令退出 0、PASS，生成 `_run/anhui-rework/gate/deep_snapshot_check.json`；前后 golden 快照 SHA256 相同、`golden_unchanged=True`，stdout 存档 `_run/anhui-rework/gate/baseline_copy_check_stdout.txt`。
+
+## 8. 复跑边界与未测项
+
+- 安徽验收主测必须带 `--golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json`；不要用旧运行目录残留 findings 冒充重放。旧 42 条是新脚本重放旧金标准的回归，不是重新跑模型审了 42 条。
+- 不自动调用 LLM：S4/S5/S6 只有任务书/候选回收协议；未执行任务书不得说语义审查完成。`--polish yes` 在没有外部 pass 文件时走确定性 lint（`pass_engine=lint_auto_fix_deterministic`），不是两遍语义改写。
+- 7 项/8 项门禁证明引文可定位、旧问题不丢、数字无误改、快照一致、事实/计算可追溯；不等于事实抽取准确率/计算误报率经过人工标注评估（没有 precision/recall）。没有为招回更多数字而放宽三检验；安徽自动数字修订 0 条是预期。
+- 未改两个旧 skill 的任何文件；运行产物写在本项目 `_run/`；正常 `run.py` 只读取 `tests/golden/`。本次唯一一次 golden 更新是 P1.2 扩层后的快照重冻结，已在 `golden_meta.json` 的 `refreeze_log` 显式记录；维护命令写 `_run/` 副本不改 golden。
