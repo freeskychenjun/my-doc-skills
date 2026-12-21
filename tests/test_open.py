@@ -340,10 +340,12 @@ class HostFlowTests(unittest.TestCase):
             {"id": "O0002", "verdict": "weakened", "reason": "说重了", "restated": "P0002 的库容请核实", "dup_of_phase1": []}]})
         host(rundir)
         self.assertTrue((rundir / "tasks/S8-second-W1-b01.md").exists())
+        self.assertFalse((rundir / "tasks/S8-dispose-b01.md").exists())     # 第二票还没投，高后果发现不提前定论
         write(rundir / "tasks/out/S8-second-W1-b01.json", {"reviews": [
             {"id": "O0001", "verdict": "weakened", "reason": "第二票也说重了", "restated": "P0003 的设计洪水位请核实"},
             {"id": "O0002", "verdict": "weakened", "reason": "同意第一票的更正", "restated": "不该采用的更正"}]})
         host(rundir)
+        self.assertTrue((rundir / "tasks/S8-dispose-b01.md").exists())      # 第二票收口后才出定论包
         by = {f["id"]: f for f in s8_host.Host(rundir).summarize()[1]}
         # 溪山试点：第二票说削弱而第一票没削，原来被当成“支持”丢掉（O0002 仍是 A 级原陈述）
         self.assertEqual((by["O0001"]["verdict"], by["O0001"]["sev"], by["O0001"]["confidence_final"]), ("weakened", "B", "中"))
@@ -458,6 +460,7 @@ def reviewed_run(path: Path):
         {"title": "追线", "source": "一期追深", "rationale": "r", "seeds": ["P0002"], "chapters": ["1.1"]}]})
     host(rundir)
     write(rundir / "tasks/out/S8-line-L01.json", {"line_id": "L01", "outcome": "finding", "findings": DISP_FINDINGS})
+    write(rundir / "tasks/out/S8-line-L02.json", {"line_id": "L02", "outcome": "none", "reason": "没查出值得报的问题"})
     host(rundir)
     write(rundir / "tasks/out/S8-review-W1-b01.json", {"reviews": [
         {"id": f"O000{i}", "verdict": "upheld", "reason": "r", "dup_of_phase1": []} for i in range(1, 8)]})
@@ -606,6 +609,57 @@ class DisposeTests(unittest.TestCase):
         self.assertEqual({f["id"]: f for f in findings}["O0004"]["dup_of_open"], ["O0006"])
         self.assertEqual(({f["id"]: f["related"] for f in kept if f.get("related")}), {"O0005": ["O0006"], "O0006": ["O0005"]})
         self.assertEqual(summary["findings"]["by_disposition"], {"fix": 2, "supply": 1, "verify": 1, "undecided": 0})
+
+    def test_partial_disposition_and_dispatch_fill_slots_without_waiting_for_batch(self):
+        # 2026-12-21 调度提速：复核过一条就先出这一条的定论包，不等整批；dispatch 列出可派任务
+        rundir = make_run(BASE / "flow_pipeline", paras=synth(60, 30), tier="standard")
+        self.assertEqual(host(rundir), 0)
+        write(rundir / "tasks/out/S8-plan.json", {"doc_scope": {}, "lines": [
+            {"title": "线1", "source": "全局重点", "rationale": "r", "chapters": ["1第1章"]},
+            {"title": "线2", "source": "全局重点", "rationale": "r", "chapters": ["2第2章"]}]})
+        self.assertEqual(host(rundir), 0)
+        H = s8_host.Host(rundir)
+        self.assertEqual([(t["kind"], t["id"]) for t in H.ready_tasks()], [("line", "L01"), ("line", "L02")])
+        self.assertEqual(H.ready_tasks()[0]["taskbook"], "tasks/S8-line-L01.md")
+        # L01 交卷 -> 出复核包；其余线还没交，不等整批
+        write(rundir / "tasks/out/S8-line-L01.json", {"line_id": "L01", "outcome": "finding", "findings": [
+            {"kind": "原文错误", "consequence": "高", "confidence": "强", "statement": "P0001 的坝高取值待核",
+             "loc": ["P0001"], "quotes": [{"loc": "P0001", "text": "坝高16.2m"}]}]})
+        host(rundir)
+        self.assertEqual([(t["kind"], t["id"]) for t in H.ready_tasks()],
+                         [("line", "L02"), ("review", "S8-review-W1-b01")])
+        # 复核 L01 收口 -> 先出它的定论包（L02 还没交，也不等）；但终审归并要等所有线/复核收口，先不出
+        write(rundir / "tasks/out/S8-review-W1-b01.json", {"reviews": [
+            {"id": "O0001", "verdict": "upheld", "reason": "r", "dup_of_phase1": []}]})
+        host(rundir)
+        self.assertTrue((rundir / "tasks/S8-dispose-b01.md").exists())
+        self.assertFalse((rundir / "tasks/S8-reconcile.md").exists())
+        self.assertEqual([(t["kind"], t["id"]) for t in H.ready_tasks()],
+                         [("line", "L02"), ("dispose", "S8-dispose-b01")])
+        # L02 交卷并复核 -> 出第二个定论包；两包定论都收齐后才出归并任务书
+        write(rundir / "tasks/out/S8-line-L02.json", {"line_id": "L02", "outcome": "finding", "findings": [
+            {"kind": "原文错误", "consequence": "中", "confidence": "中", "statement": "P0031 的坝高取值待核",
+             "loc": ["P0031"], "quotes": [{"loc": "P0031", "text": "坝高16.2m"}]}]})
+        host(rundir)
+        self.assertIn(("review", "S8-review-W1-b02"), [(t["kind"], t["id"]) for t in H.ready_tasks()])
+        write(rundir / "tasks/out/S8-review-W1-b02.json", {"reviews": [
+            {"id": "O0002", "verdict": "upheld", "reason": "r", "dup_of_phase1": []}]})
+        host(rundir)
+        self.assertTrue((rundir / "tasks/S8-dispose-b02.md").exists())
+        self.assertFalse((rundir / "tasks/S8-reconcile.md").exists())       # 定论包还没交，归并等收齐
+        for i, name in ((1, "S8-dispose-b01"), (2, "S8-dispose-b02")):
+            write(rundir / f"tasks/out/{name}.json", {"packet": name, "items": [
+                {"id": f"O000{i}", "same_as": None, "disposition": "verify",
+                 "problem": f"P000{i} 的坝高取值为 16.2m", "what": "核实坝高的采用值", "where": "设计计算书",
+                 "why": "报告内只有一处写到坝高，无法对照核实", "then": "按计算书更正"}]})
+        host(rundir)
+        self.assertTrue((rundir / "tasks/S8-reconcile.md").exists())
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            tasks = H.dispatch()
+        self.assertEqual([(t["kind"], t["id"]) for t in tasks], [("reconcile", "S8-reconcile")])
+        self.assertIn("[归并] S8-reconcile", buf.getvalue())
+        self.assertIn("不要等整批交完再派", buf.getvalue())
 
     def test_audit_override_survives_recollect(self):
         # 溪山实测：“转弯角为62.30。”被定成补“°”，终审抽查回原文发现也可能是 62°30′——改判并留痕，重收之后仍是改判的

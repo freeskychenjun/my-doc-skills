@@ -22,6 +22,7 @@
       python -X utf8 scripts/open/s8_host.py --run <out> --stage dispose   只出/收定论包
       python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --note '{"disposition": "verify", …}'   抽查改判
       python -X utf8 scripts/open/s8_host.py --run <out> --stage spotcheck   抽查页：直接改与 A 级条目连同原文摆出来
+      python -X utf8 scripts/open/s8_host.py --run <out> --stage dispatch   列出当前可派的任务（任务书已出、产出未交），交一个补一个，不等整批
       python -X utf8 scripts/open/s8_host.py --run <out> --stage repeat --line L02   原线重发（两遍重合度）
       python -X utf8 scripts/open/s8_host.py --run <out> --stage launch-queued [--wave N]   把排队线补发为下一波（速审档：再派一拨）
       python -X utf8 scripts/open/s8_host.py --overlap a.json b.json     两遍重合度（方案 §15.14）
@@ -1281,8 +1282,10 @@ class Host:
         packed = {i for p in packets.values() for i in p.get("ids") or []}
         size = max(1, int(self.budget().get("dispose_batch", 10)))
         groups = {}
+        pending2 = self.pending_second_ids()
         for f in sorted(kept, key=lambda z: (z.get("chapter") or "", z["loc"][0] if z["loc"] else "", z["id"])):
-            if f["id"] not in packed and f["id"] not in results:
+            # 深度档高后果发现还在等第二复核者：先别定论，否则第二票推翻/削弱后定论要重做
+            if f["id"] not in packed and f["id"] not in results and f["id"] not in pending2:
                 groups.setdefault(f.get("chapter") or "", []).append(f)
         n = len(packets)
         main, rest = [], []
@@ -1386,6 +1389,8 @@ class Host:
         heads = [f for f in kept if (f.get("disposition") or {}).get("disposition") in DISPOSITIONS]
         if not packets or not heads or disp.get("reconciled"):
             return ""
+        if not self.work_settled():
+            return ""                                   # 还有线/复核没收口，定论还可能增加或变化，先不归并
         by = {f["id"]: f for f in heads}
         if any(i in by and i not in results for p in packets.values() for i in p.get("ids") or []):
             return ""                                   # 还有包没交齐
@@ -1722,7 +1727,10 @@ class Host:
         elif not lines:
             nxt = "规划已出，待发线：重跑本脚本"
         elif summary["findings"]["unreviewed"]:
-            nxt = "复核任务书已出，等复核产出 tasks/out/S8-review-*.json"
+            nxt = (f"未复核 {summary['findings']['unreviewed']} 条（任务书 tasks/out/S8-review-*.json；"
+                   f"已出定论包 {n_pack} 个、已交 {n_done} 个——已复核的保留发现可先定论，不等全部复核收口）")
+            if failed:
+                nxt += f"；不合约包 {'、'.join(sorted(failed))}"
         elif failed:
             nxt = f"定论包 {'、'.join(sorted(failed))} 不合约，原因在 open/dispositions.json 的 failed，请按任务书重交"
         elif waiting and (self.tasks / f"S8-dispose-b{waiting[0]}.md").exists():
@@ -1745,10 +1753,82 @@ class Host:
                   f"{'；归并跳过 %d 对处置不同的' % len(dsp['reconcile_skipped']) if dsp.get('reconcile_skipped') else ''}）")
         print(f"[s8_host] 下一步：{nxt}")
 
-    def auto(self):
+    def pending_second_ids(self):
+        """深度档高后果发现里，第二复核包还没交卷的那些编号。"""
+        out = set()
+        for name, p in (load(self.odir / "second_packets.json", {}) or {}).items():
+            if not (self.out / f"{name}.json").exists():
+                out |= set(p.get("ids") or [])
+        return out
+
+    def work_settled(self):
+        """所有已发的调查线、复核包（深度档含第二复核包）都收口，没有待出的规划任务——才允许终审归并。"""
+        if (self.tasks / "S8-plan.md").exists() and not (self.out / "S8-plan.json").exists():
+            return False
+        for p in self.tasks.glob("S8-plan-wave*.md"):
+            if not (self.out / f"{p.stem}.json").exists():
+                return False
+        waves = sorted({int(m.group(1)) for f in self.odir.glob("lines_wave*.json")
+                        for m in [re.search(r"wave(\d+)", f.name)] if m})
+        if not waves or not all(self.closed(w) for w in waves):
+            return False
+        if self.tier() == "deep":
+            for name in (load(self.odir / "second_packets.json", {}) or {}):
+                if not (self.out / f"{name}.json").exists():
+                    return False
+        return True
+
+    def ready_tasks(self):
+        """当前可派的任务：任务书已出、产出还没交（上版不合约要重交的也算）。主会话自己扣掉正在跑的编号，
+        一个交卷就重跑本命令取下一个，把并发槽喂满；不等整批交完。"""
+        tasks = []
+
+        def add(kind, label, ident, book, out, retry=False):
+            if book.exists() and (not out.exists() or retry):
+                tasks.append({"kind": kind, "label": label, "id": ident, "retry": bool(retry),
+                              "taskbook": book.relative_to(self.run_dir).as_posix(),
+                              "output": out.relative_to(self.run_dir).as_posix()})
+
+        add("planner", "规划", "S8-plan", self.tasks / "S8-plan.md", self.out / "S8-plan.json")
+        for p in sorted(self.tasks.glob("S8-plan-wave*.md")):
+            add("planner", "规划", p.stem, p, self.out / f"{p.stem}.json")
+        for lf in sorted(self.odir.glob("lines_wave*.json"),
+                         key=lambda z: int(re.search(r"wave(\d+)", z.name).group(1))):
+            for ln in (load(lf, {}) or {}).get("lines") or []:
+                lid = ln["line_id"]
+                add("line", "调查线", lid, self.tasks / f"S8-line-{lid}.md", self.out / f"S8-line-{lid}.json")
+        for name in sorted((load(self.odir / "review_packets.json", {}) or {})):
+            add("review", "复核", name, self.tasks / f"{name}.md", self.out / f"{name}.json")
+        for name in sorted((load(self.odir / "second_packets.json", {}) or {})):
+            add("second", "第二复核", name, self.tasks / f"{name}.md", self.out / f"{name}.json")
+        disp = load(self.odir / "dispositions.json", {}) or {}
+        failed = disp.get("failed") or {}
+        for name in sorted((load(self.odir / "dispose_packets.json", {}) or {})):
+            add("dispose", "定论", name, self.tasks / f"{name}.md", self.out / f"{name}.json", retry=name in failed)
+        if self.work_settled():
+            add("reconcile", "归并", "S8-reconcile", self.tasks / "S8-reconcile.md",
+                self.out / "S8-reconcile.json", retry="S8-reconcile" in failed)
+        return tasks
+
+    def dispatch(self):
+        """把现有产出推进到最后（收卷、定论出包），再列出可派任务。"""
         self.prepare()
         if self.fast:
-            return self.auto_fast()
+            self.auto_fast()
+        else:
+            self.advance_full()
+        tasks = self.ready_tasks()
+        if not tasks:
+            print("[s8_host] 当前没有可派任务：等正在跑的子代理交卷后重跑本命令")
+            return tasks
+        print(f"[s8_host] 可派任务 {len(tasks)} 个（任务书已出、产出未交；正在跑的自己从清单里扣掉）：")
+        for t in tasks:
+            flag = "（上版不合约，需重交）" if t.get("retry") else ""
+            print(f"- [{t['label']}] {t['id']}：{t['taskbook']} → {t['output']}{flag}")
+        print("[s8_host] 一个交卷就重跑本命令取下一个，保持并发 ≤4 的槽位喂满；不要等整批交完再派。")
+        return tasks
+
+    def advance_full(self):
         wave = 1
         while True:
             plan = self.out / ("S8-plan.json" if wave == 1 else f"S8-plan-wave{wave}.json")
@@ -1759,7 +1839,6 @@ class Host:
                 self.collect(wave)
                 self.finalize(wave)
             if wave == 1 and self.tier() == "deep":
-                nxt = self.out / "S8-plan-wave2.json"
                 fw = load(self.odir / "findings_wave1.json", {}) or {}
                 lines_f = self.odir / "lines_wave1.json"
                 closed = self.closed(1)       # 溪山试点：第一波还没复核就出了第二波任务书，种子写着“没有保留的发现”，之后也不再重生成
@@ -1781,9 +1860,16 @@ class Host:
                 continue
             break
         summary, findings, kept = self.summarize()
-        if not summary["findings"]["unreviewed"]:      # 复核都收口了才定论：没收口的还可能被推翻
+        if kept:      # 复核过一条就先给这一条出定论包（按章流水）：不必等全部复核完，未复核/等第二票的不会提前定论
             self.dispose(kept)
             summary, findings, kept = self.summarize()
+        return summary, findings, kept
+
+    def auto(self):
+        self.prepare()
+        if self.fast:
+            return self.auto_fast()
+        summary, findings, kept = self.advance_full()
         n = self.writeback(kept)
         self.status(summary, kept)
         if n:
@@ -1814,7 +1900,7 @@ def main():
             pass
     ap = argparse.ArgumentParser(description="开放审查层主持脚本")
     ap.add_argument("--run", default="")
-    ap.add_argument("--stage", default="auto", choices=["auto", "status", "repeat", "launch-queued", "dispose", "audit", "spotcheck"])
+    ap.add_argument("--stage", default="auto", choices=["auto", "status", "repeat", "launch-queued", "dispose", "audit", "spotcheck", "dispatch"])
     ap.add_argument("--line", default="", help="--stage repeat 用：要原样重发的线号；--stage audit 用：抽查改判的发现编号；"
                                                "--stage spotcheck 用：只看这一条")
     ap.add_argument("--wave", type=int, default=1, help="--stage launch-queued 用：把哪一波的排队线发出去（默认 1）")
@@ -1850,14 +1936,16 @@ def main():
             return H.auto_fast()                      # 速审档没有定论包：读者写的处置在收卷时核对
         summary, findings, kept = H.summarize()
         if summary["findings"]["unreviewed"]:
-            print(f"[s8_host] 还有 {summary['findings']['unreviewed']} 条没复核，定论等复核收口后再做")
-            return 0
-        packets = H.dispose(kept)
+            print(f"[s8_host] 还有 {summary['findings']['unreviewed']} 条没复核：先给已复核的保留发现出定论包，未复核的不提前定论")
+        packets = H.dispose(kept) if kept else (load(H.odir / "dispose_packets.json", {}) or {})
         summary, findings, kept = H.summarize()
         H.status(summary, kept)
         n_pack, n_done, waiting = H.dispose_progress(packets)
         if waiting:
             print(f"[s8_host] 定论任务书 tasks/S8-dispose-b*.md 共 {n_pack} 包，已交 {n_done}，未交：{'、'.join(waiting)}")
+        return 0
+    if a.stage == "dispatch":
+        H.dispatch()
         return 0
     if a.stage == "repeat":
         new = H.repeat(a.line)
