@@ -636,7 +636,14 @@ class DisposeTests(unittest.TestCase):
         self.assertFalse((rundir / "tasks/S8-reconcile.md").exists())
         self.assertEqual([(t["kind"], t["id"]) for t in H.ready_tasks()],
                          [("line", "L02"), ("dispose", "S8-dispose-b01")])
-        # L02 交卷并复核 -> 出第二个定论包；两包定论都收齐后才出归并任务书
+        # 先交 b01 的定论：L02 还没交，归并不能出；随后 L02 交卷并复核出 b02，b02 没交之前也不能出归并
+        write(rundir / "tasks/out/S8-dispose-b01.json", {"packet": "S8-dispose-b01", "items": [
+            {"id": "O0001", "same_as": None, "disposition": "verify",
+             "problem": "P0001 的坝高取值为 16.2m", "what": "核实坝高的采用值", "where": "设计计算书",
+             "why": "报告内只有一处写到坝高，无法对照核实", "then": "按计算书更正"}]})
+        host(rundir)
+        self.assertEqual([(t["kind"], t["id"]) for t in H.ready_tasks()], [("line", "L02")])
+        self.assertFalse((rundir / "tasks/S8-reconcile.md").exists())
         write(rundir / "tasks/out/S8-line-L02.json", {"line_id": "L02", "outcome": "finding", "findings": [
             {"kind": "原文错误", "consequence": "中", "confidence": "中", "statement": "P0031 的坝高取值待核",
              "loc": ["P0031"], "quotes": [{"loc": "P0031", "text": "坝高16.2m"}]}]})
@@ -646,12 +653,12 @@ class DisposeTests(unittest.TestCase):
             {"id": "O0002", "verdict": "upheld", "reason": "r", "dup_of_phase1": []}]})
         host(rundir)
         self.assertTrue((rundir / "tasks/S8-dispose-b02.md").exists())
-        self.assertFalse((rundir / "tasks/S8-reconcile.md").exists())       # 定论包还没交，归并等收齐
-        for i, name in ((1, "S8-dispose-b01"), (2, "S8-dispose-b02")):
-            write(rundir / f"tasks/out/{name}.json", {"packet": name, "items": [
-                {"id": f"O000{i}", "same_as": None, "disposition": "verify",
-                 "problem": f"P000{i} 的坝高取值为 16.2m", "what": "核实坝高的采用值", "where": "设计计算书",
-                 "why": "报告内只有一处写到坝高，无法对照核实", "then": "按计算书更正"}]})
+        self.assertFalse((rundir / "tasks/S8-reconcile.md").exists())       # 新出的 b02 还没交：不能拿旧名单先归并
+        self.assertNotIn("reconcile", [t["kind"] for t in H.ready_tasks()])
+        write(rundir / "tasks/out/S8-dispose-b02.json", {"packet": "S8-dispose-b02", "items": [
+            {"id": "O0002", "same_as": None, "disposition": "verify",
+             "problem": "P0031 的坝高取值为 16.2m", "what": "核实坝高的采用值", "where": "设计计算书",
+             "why": "报告内只有一处写到坝高，无法对照核实", "then": "按计算书更正"}]})
         host(rundir)
         self.assertTrue((rundir / "tasks/S8-reconcile.md").exists())
         buf = io.StringIO()

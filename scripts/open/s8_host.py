@@ -1391,6 +1391,8 @@ class Host:
             return ""
         if not self.work_settled():
             return ""                                   # 还有线/复核没收口，定论还可能增加或变化，先不归并
+        if any((f.get("disposition") or {}).get("disposition") not in DISPOSITIONS for f in kept):
+            return ""                                   # 还有保留发现没定论（新出的定论包未收），不能拿旧名单先归并
         by = {f["id"]: f for f in heads}
         if any(i in by and i not in results for p in packets.values() for i in p.get("ids") or []):
             return ""                                   # 还有包没交齐
@@ -1806,8 +1808,11 @@ class Host:
         for name in sorted((load(self.odir / "dispose_packets.json", {}) or {})):
             add("dispose", "定论", name, self.tasks / f"{name}.md", self.out / f"{name}.json", retry=name in failed)
         if self.work_settled():
-            add("reconcile", "归并", "S8-reconcile", self.tasks / "S8-reconcile.md",
-                self.out / "S8-reconcile.json", retry="S8-reconcile" in failed)
+            packet_ids = [i for p in (load(self.odir / "dispose_packets.json", {}) or {}).values()
+                          for i in p.get("ids") or []]
+            if all(i in (disp.get("results") or {}) for i in packet_ids):
+                add("reconcile", "归并", "S8-reconcile", self.tasks / "S8-reconcile.md",
+                    self.out / "S8-reconcile.json", retry="S8-reconcile" in failed)
         return tasks
 
     def dispatch(self):
