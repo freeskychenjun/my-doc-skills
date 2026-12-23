@@ -1,0 +1,557 @@
+[
+ {
+  "id": 3,
+  "pid": "T003",
+  "caption": "清流河周边地区雨量站网基本情况表",
+  "section": "",
+  "nrows": 64,
+  "ncols": 14,
+  "header": [
+   "表3.4.1  山许水库上坝址月均流量成果表                  ",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   ""
+  ],
+  "n_checks": 13,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C1",
+    "stated": 0.232,
+    "computed": 0.2291,
+    "status": "info",
+    "note": "列='' 偏差+0.00"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C2",
+    "stated": 0.496,
+    "computed": 0.4646,
+    "status": "info",
+    "note": "列='' 偏差+0.03"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C3",
+    "stated": 0.779,
+    "computed": 0.7448,
+    "status": "info",
+    "note": "列='' 偏差+0.03"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C4",
+    "stated": 0.628,
+    "computed": 0.7179,
+    "status": "info",
+    "note": "列='' 偏差-0.09"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C5",
+    "stated": 0.705,
+    "computed": 0.7242,
+    "status": "info",
+    "note": "列='' 偏差-0.02"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C6",
+    "stated": 1.49,
+    "computed": 1.6459,
+    "status": "info",
+    "note": "列='' 偏差-0.16"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C7",
+    "stated": 4.07,
+    "computed": 3.4992,
+    "status": "info",
+    "note": "列='' 偏差+0.57"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C8",
+    "stated": 1.96,
+    "computed": 1.7337,
+    "status": "info",
+    "note": "列='' 偏差+0.23"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C9",
+    "stated": 1.03,
+    "computed": 0.9724,
+    "status": "info",
+    "note": "列='' 偏差+0.06"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C10",
+    "stated": 0.634,
+    "computed": 0.6605,
+    "status": "info",
+    "note": "列='' 偏差-0.03"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C11",
+    "stated": 0.305,
+    "computed": 0.5357,
+    "status": "info",
+    "note": "列='' 偏差-0.23"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C12",
+    "stated": 0.242,
+    "computed": 0.3679,
+    "status": "info",
+    "note": "列='' 偏差-0.13"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C13",
+    "stated": 1.05,
+    "computed": 0.9352,
+    "status": "info",
+    "note": "列='' 偏差+0.11"
+   }
+  ]
+ },
+ {
+  "id": 4,
+  "pid": "T004",
+  "caption": "清流河周边地区雨量站网基本情况表",
+  "section": "",
+  "nrows": 64,
+  "ncols": 14,
+  "header": [
+   "表3.4.2  山许水库下坝址月均流量成果表                  ",
+   "",
+   "",
+   "",
+   "",
+   "",
+   "",
+   ""
+  ],
+  "n_checks": 13,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C1",
+    "stated": 0.251,
+    "computed": 0.246,
+    "status": "info",
+    "note": "列='' 偏差+0.00"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C2",
+    "stated": 0.535,
+    "computed": 0.4985,
+    "status": "info",
+    "note": "列='' 偏差+0.04"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C3",
+    "stated": 0.841,
+    "computed": 0.7999,
+    "status": "info",
+    "note": "列='' 偏差+0.04"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C4",
+    "stated": 0.677,
+    "computed": 0.7691,
+    "status": "info",
+    "note": "列='' 偏差-0.09"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C5",
+    "stated": 0.76,
+    "computed": 0.7745,
+    "status": "info",
+    "note": "列='' 偏差-0.01"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C6",
+    "stated": 1.61,
+    "computed": 1.7661,
+    "status": "info",
+    "note": "列='' 偏差-0.16"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C7",
+    "stated": 4.38,
+    "computed": 3.7629,
+    "status": "info",
+    "note": "列='' 偏差+0.62"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C8",
+    "stated": 2.11,
+    "computed": 1.8617,
+    "status": "info",
+    "note": "列='' 偏差+0.25"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C9",
+    "stated": 1.11,
+    "computed": 1.038,
+    "status": "info",
+    "note": "列='' 偏差+0.07"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C10",
+    "stated": 0.684,
+    "computed": 0.6999,
+    "status": "info",
+    "note": "列='' 偏差-0.02"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C11",
+    "stated": 0.329,
+    "computed": 0.5635,
+    "status": "info",
+    "note": "列='' 偏差-0.23"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C12",
+    "stated": 0.261,
+    "computed": 0.3816,
+    "status": "info",
+    "note": "列='' 偏差-0.12"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R63C13",
+    "stated": 1.13,
+    "computed": 1.0085,
+    "status": "info",
+    "note": "列='' 偏差+0.12"
+   }
+  ]
+ },
+ {
+  "id": 19,
+  "pid": "T019",
+  "caption": "山许水库洪水调节计算成果表",
+  "section": "",
+  "nrows": 10,
+  "ncols": 10,
+  "header": [
+   "项目",
+   "单位",
+   "P=20%",
+   "P=10%",
+   "P=5%",
+   "P=2%",
+   "P=1%",
+   "P=0.2%"
+  ],
+  "n_checks": 16,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C2",
+    "stated": 39.5,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=20%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C3",
+    "stated": 39.69,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=10%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C4",
+    "stated": 40.12,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=5%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C5",
+    "stated": 40.73,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=2%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C6",
+    "stated": 41.15,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=1%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C7",
+    "stated": 41.64,
+    "computed": 4300.0,
+    "status": "info",
+    "note": "列='P=0.2%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C8",
+    "stated": 41.92,
+    "computed": 4480.0,
+    "status": "info",
+    "note": "列='P=0.1%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C9",
+    "stated": 42.19,
+    "computed": 4670.0,
+    "status": "info",
+    "note": "列='P=0.05%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C2",
+    "stated": 100.0,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=20%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C3",
+    "stated": 100.0,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=10%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C4",
+    "stated": 100.0,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=5%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C5",
+    "stated": 250.0,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=2%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C6",
+    "stated": 250.0,
+    "computed": 3990.0,
+    "status": "info",
+    "note": "列='P=1%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C7",
+    "stated": 586.0,
+    "computed": 4300.0,
+    "status": "info",
+    "note": "列='P=0.2%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C8",
+    "stated": 631.0,
+    "computed": 4480.0,
+    "status": "info",
+    "note": "列='P=0.1%' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R8C9",
+    "stated": 676.0,
+    "computed": 4670.0,
+    "status": "info",
+    "note": "列='P=0.05%' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 28,
+  "pid": "T028",
+  "caption": "山许水库工程分年投资表",
+  "section": "",
+  "nrows": 7,
+  "ncols": 6,
+  "header": [
+   "年份",
+   "1",
+   "2",
+   "3",
+   "4",
+   "合计"
+  ],
+  "n_checks": 6,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "列合计",
+    "loc": "R1C5",
+    "stated": 24236.69,
+    "computed": 24236.69,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R2C5",
+    "stated": 122871.66,
+    "computed": 122871.66,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R3C5",
+    "stated": 1593.24,
+    "computed": 1593.24,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R4C5",
+    "stated": 1703.33,
+    "computed": 1703.34,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R5C5",
+    "stated": 150404.92,
+    "computed": 150404.93,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R6C5",
+    "stated": 1.0,
+    "computed": 1.0,
+    "status": "pass"
+   }
+  ]
+ },
+ {
+  "id": 29,
+  "pid": "T029",
+  "caption": "山许水库工程分年投资表",
+  "section": "",
+  "nrows": 4,
+  "ncols": 7,
+  "header": [
+   "项目",
+   "单位\\年份",
+   "1",
+   "2",
+   "3",
+   "4",
+   "合计"
+  ],
+  "n_checks": 3,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "列合计",
+    "loc": "R1C6",
+    "stated": 150404.92,
+    "computed": 150404.93,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R2C6",
+    "stated": 49988.14,
+    "computed": 49988.14,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R3C6",
+    "stated": 100416.78,
+    "computed": 100416.78,
+    "status": "pass"
+   }
+  ]
+ },
+ {
+  "id": 32,
+  "pid": "T032",
+  "caption": "山许水库工程国民经济评价敏感性分析成果表",
+  "section": "",
+  "nrows": 13,
+  "ncols": 5,
+  "header": [
+   "表16.4.1  山许水库工程投资分摊成果表",
+   "",
+   "",
+   "",
+   ""
+  ],
+  "n_checks": 3,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C2",
+    "stated": 0.52,
+    "computed": 17575.1056,
+    "status": "info",
+    "note": "列='' 偏差-17574.59"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C3",
+    "stated": 0.48,
+    "computed": 17233.9878,
+    "status": "info",
+    "note": "列='' 偏差-17233.51"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C4",
+    "stated": 0.0,
+    "computed": 39160.105,
+    "status": "info",
+    "note": "列='' 偏差-39160.11"
+   }
+  ]
+ }
+]

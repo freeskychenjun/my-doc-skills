@@ -1,0 +1,480 @@
+{
+ "file": "安徽两湖涝区项建第2、3、5章.docx",
+ "docx_path": "D:\\Claude Code\\报告智能检查skill\\安徽两湖涝区项建第2、3、5章.docx",
+ "paragraphs": 1650,
+ "tables": 98,
+ "headings": [
+  {
+   "level": 1,
+   "text": "项目建设的必要性和任务",
+   "para_idx": "P0000"
+  },
+  {
+   "level": 2,
+   "text": "项目建设依据",
+   "para_idx": "P0001"
+  },
+  {
+   "level": 3,
+   "text": "涝区概况",
+   "para_idx": "P0002"
+  },
+  {
+   "level": 4,
+   "text": "地理位置",
+   "para_idx": "P0003"
+  },
+  {
+   "level": 4,
+   "text": "自然地理",
+   "para_idx": "P0005"
+  },
+  {
+   "level": 4,
+   "text": "社会经济",
+   "para_idx": "P0011"
+  },
+  {
+   "level": 3,
+   "text": "项目建设背景",
+   "para_idx": "P0018"
+  },
+  {
+   "level": 3,
+   "text": "项目建设依据",
+   "para_idx": "P0022"
+  },
+  {
+   "level": 4,
+   "text": "规划依据",
+   "para_idx": "P0023"
+  },
+  {
+   "level": 4,
+   "text": "项目与专项规划的衔接性",
+   "para_idx": "P0035"
+  },
+  {
+   "level": 2,
+   "text": "洪涝灾害及涝灾成因",
+   "para_idx": "P0094"
+  },
+  {
+   "level": 3,
+   "text": "洪涝灾害",
+   "para_idx": "P0095"
+  },
+  {
+   "level": 3,
+   "text": "涝灾成因",
+   "para_idx": "P0106"
+  },
+  {
+   "level": 2,
+   "text": "治理现状",
+   "para_idx": "P0115"
+  },
+  {
+   "level": 3,
+   "text": "现状排涝布局",
+   "para_idx": "P0116"
+  },
+  {
+   "level": 3,
+   "text": "已建工程情况",
+   "para_idx": "P0130"
+  },
+  {
+   "level": 4,
+   "text": "安徽省淮河流域一般行蓄洪区建设工程",
+   "para_idx": "P0131"
+  },
+  {
+   "level": 4,
+   "text": "安徽省寿县九里保庄圩工程",
+   "para_idx": "P0143"
+  },
+  {
+   "level": 4,
+   "text": "安徽省谢家集区唐山保庄圩工程",
+   "para_idx": "P0151"
+  },
+  {
+   "level": 4,
+   "text": "淮河干流正阳关至峡山口段行洪区调整和建设工程",
+   "para_idx": "P0153"
+  },
+  {
+   "level": 4,
+   "text": "引江济淮工程瓦埠湖影响处理工程",
+   "para_idx": "P0166"
+  },
+  {
+   "level": 4,
+   "text": "安徽省淮南市城市水系综合治理项目",
+   "para_idx": "P0171"
+  },
+  {
+   "level": 4,
+   "text": "安徽省寿县万小河治理工程",
+   "para_idx": "P0173"
+  },
+  {
+   "level": 4,
+   "text": "安徽省沿淮行蓄洪区等其他洼地治理工程",
+   "para_idx": "P0175"
+  },
+  {
+   "level": 4,
+   "text": "安徽省淮河干流一般堤防加固工程",
+   "para_idx": "P0180"
+  },
+  {
+   "level": 4,
+   "text": "淮干洛河洼行洪区堤防退建加固工程",
+   "para_idx": "P0185"
+  },
+  {
+   "level": 4,
+   "text": "涝区治理工程情况",
+   "para_idx": "P0189"
+  },
+  {
+   "level": 4,
+   "text": "其他相关项目情况",
+   "para_idx": "P0195"
+  },
+  {
+   "level": 3,
+   "text": "现状排涝工程",
+   "para_idx": "P0199"
+  },
+  {
+   "level": 4,
+   "text": "瓦埠湖区",
+   "para_idx": "P0200"
+  },
+  {
+   "level": 5,
+   "text": "（1）瓦埠湖排片",
+   "para_idx": "P0205"
+  },
+  {
+   "level": 5,
+   "text": "（2）寿西湖片",
+   "para_idx": "P0217"
+  },
+  {
+   "level": 5,
+   "text": "（3）凤台县、寿县临淮片",
+   "para_idx": "P0231"
+  },
+  {
+   "level": 4,
+   "text": "高塘湖区",
+   "para_idx": "P0246"
+  },
+  {
+   "level": 5,
+   "text": "（1）高塘湖片",
+   "para_idx": "P0253"
+  },
+  {
+   "level": 5,
+   "text": "（2）天河湖片",
+   "para_idx": "P0262"
+  },
+  {
+   "level": 5,
+   "text": "（3）独山河片",
+   "para_idx": "P0274"
+  },
+  {
+   "level": 5,
+   "text": "（4）黄苏段洼地",
+   "para_idx": "P0282"
+  },
+  {
+   "level": 5,
+   "text": "（5）洛河洼片",
+   "para_idx": "P0290"
+  },
+  {
+   "level": 4,
+   "text": "淮南市区",
+   "para_idx": "P0298"
+  },
+  {
+   "level": 2,
+   "text": "现状排涝能力",
+   "para_idx": "P0305"
+  },
+  {
+   "level": 2,
+   "text": "现状存在问题",
+   "para_idx": "P0319"
+  },
+  {
+   "level": 3,
+   "text": "瓦埠湖区",
+   "para_idx": "P0328"
+  },
+  {
+   "level": 3,
+   "text": "高塘湖区",
+   "para_idx": "P0338"
+  },
+  {
+   "level": 2,
+   "text": "建设必要性",
+   "para_idx": "P0352"
+  },
+  {
+   "level": 2,
+   "text": "工程任务",
+   "para_idx": "P0372"
+  },
+  {
+   "level": 2,
+   "text": "项目建设外部条件",
+   "para_idx": "P0378"
+  }
+ ],
+ "sections": [
+  {
+   "level": 1,
+   "text": "项目建设的必要性和任务",
+   "para_idx": "P0000"
+  },
+  {
+   "level": 2,
+   "text": "项目建设依据",
+   "para_idx": "P0001"
+  },
+  {
+   "level": 3,
+   "text": "涝区概况",
+   "para_idx": "P0002"
+  },
+  {
+   "level": 4,
+   "text": "地理位置",
+   "para_idx": "P0003"
+  },
+  {
+   "level": 4,
+   "text": "自然地理",
+   "para_idx": "P0005"
+  },
+  {
+   "level": 4,
+   "text": "社会经济",
+   "para_idx": "P0011"
+  },
+  {
+   "level": 3,
+   "text": "项目建设背景",
+   "para_idx": "P0018"
+  },
+  {
+   "level": 3,
+   "text": "项目建设依据",
+   "para_idx": "P0022"
+  },
+  {
+   "level": 4,
+   "text": "规划依据",
+   "para_idx": "P0023"
+  },
+  {
+   "level": 4,
+   "text": "项目与专项规划的衔接性",
+   "para_idx": "P0035"
+  },
+  {
+   "level": 2,
+   "text": "洪涝灾害及涝灾成因",
+   "para_idx": "P0094"
+  },
+  {
+   "level": 3,
+   "text": "洪涝灾害",
+   "para_idx": "P0095"
+  },
+  {
+   "level": 3,
+   "text": "涝灾成因",
+   "para_idx": "P0106"
+  },
+  {
+   "level": 2,
+   "text": "治理现状",
+   "para_idx": "P0115"
+  },
+  {
+   "level": 3,
+   "text": "现状排涝布局",
+   "para_idx": "P0116"
+  },
+  {
+   "level": 3,
+   "text": "已建工程情况",
+   "para_idx": "P0130"
+  },
+  {
+   "level": 4,
+   "text": "安徽省淮河流域一般行蓄洪区建设工程",
+   "para_idx": "P0131"
+  },
+  {
+   "level": 4,
+   "text": "安徽省寿县九里保庄圩工程",
+   "para_idx": "P0143"
+  },
+  {
+   "level": 4,
+   "text": "安徽省谢家集区唐山保庄圩工程",
+   "para_idx": "P0151"
+  },
+  {
+   "level": 4,
+   "text": "淮河干流正阳关至峡山口段行洪区调整和建设工程",
+   "para_idx": "P0153"
+  },
+  {
+   "level": 4,
+   "text": "引江济淮工程瓦埠湖影响处理工程",
+   "para_idx": "P0166"
+  },
+  {
+   "level": 4,
+   "text": "安徽省淮南市城市水系综合治理项目",
+   "para_idx": "P0171"
+  },
+  {
+   "level": 4,
+   "text": "安徽省寿县万小河治理工程",
+   "para_idx": "P0173"
+  },
+  {
+   "level": 4,
+   "text": "安徽省沿淮行蓄洪区等其他洼地治理工程",
+   "para_idx": "P0175"
+  },
+  {
+   "level": 4,
+   "text": "安徽省淮河干流一般堤防加固工程",
+   "para_idx": "P0180"
+  },
+  {
+   "level": 4,
+   "text": "淮干洛河洼行洪区堤防退建加固工程",
+   "para_idx": "P0185"
+  },
+  {
+   "level": 4,
+   "text": "涝区治理工程情况",
+   "para_idx": "P0189"
+  },
+  {
+   "level": 4,
+   "text": "其他相关项目情况",
+   "para_idx": "P0195"
+  },
+  {
+   "level": 3,
+   "text": "现状排涝工程",
+   "para_idx": "P0199"
+  },
+  {
+   "level": 4,
+   "text": "瓦埠湖区",
+   "para_idx": "P0200"
+  },
+  {
+   "level": 5,
+   "text": "（1）瓦埠湖排片",
+   "para_idx": "P0205"
+  },
+  {
+   "level": 5,
+   "text": "（2）寿西湖片",
+   "para_idx": "P0217"
+  },
+  {
+   "level": 5,
+   "text": "（3）凤台县、寿县临淮片",
+   "para_idx": "P0231"
+  },
+  {
+   "level": 4,
+   "text": "高塘湖区",
+   "para_idx": "P0246"
+  },
+  {
+   "level": 5,
+   "text": "（1）高塘湖片",
+   "para_idx": "P0253"
+  },
+  {
+   "level": 5,
+   "text": "（2）天河湖片",
+   "para_idx": "P0262"
+  },
+  {
+   "level": 5,
+   "text": "（3）独山河片",
+   "para_idx": "P0274"
+  },
+  {
+   "level": 5,
+   "text": "（4）黄苏段洼地",
+   "para_idx": "P0282"
+  },
+  {
+   "level": 5,
+   "text": "（5）洛河洼片",
+   "para_idx": "P0290"
+  },
+  {
+   "level": 4,
+   "text": "淮南市区",
+   "para_idx": "P0298"
+  },
+  {
+   "level": 2,
+   "text": "现状排涝能力",
+   "para_idx": "P0305"
+  },
+  {
+   "level": 2,
+   "text": "现状存在问题",
+   "para_idx": "P0319"
+  },
+  {
+   "level": 3,
+   "text": "瓦埠湖区",
+   "para_idx": "P0328"
+  },
+  {
+   "level": 3,
+   "text": "高塘湖区",
+   "para_idx": "P0338"
+  },
+  {
+   "level": 2,
+   "text": "建设必要性",
+   "para_idx": "P0352"
+  },
+  {
+   "level": 2,
+   "text": "工程任务",
+   "para_idx": "P0372"
+  },
+  {
+   "level": 2,
+   "text": "项目建设外部条件",
+   "para_idx": "P0378"
+  }
+ ]
+}

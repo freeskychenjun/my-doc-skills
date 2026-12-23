@@ -1,0 +1,2 @@
+# design-report-deep-review 一期运行依赖（本机已实测）
+python-docx==1.2.0

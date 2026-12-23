@@ -1,0 +1,272 @@
+{
+ "schema": "dr-dr/fact-fields@2",
+ "package": "reservoir",
+ "domain": "水库工程（改造提升/除险加固/新建水库报告）",
+ "description": "事实卡字段规格 v2：水库特征参数 12 张参与冲突判定（comment，不改数）；洪峰流量/洪水标准/径流量 4 张只罗列、不裁决——同一报告里常有原设计与本次复核两套成果、多个重现期的洪峰，确定性规则分不清口径。",
+ "fields": [
+  {
+   "key": "集雨面积",
+   "layer": "水库特征参数",
+   "unit": "km2",
+   "aliases": [
+    "集雨面积",
+    "集水面积",
+    "控制流域面积",
+    "控制集水面积",
+    "坝址以上流域面积"
+   ],
+   "patterns": [
+    "(?:集雨面积|集水面积|(?:控制|坝址(?:以上)?(?:控制)?)(?:流域|集水)面积)(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>km2|km²|km\\^2|平方公里)"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "scope_note": "别名覆盖“集雨面积/集水面积/控制流域面积/控制集水面积/坝址（以上）流域面积”；不匹配孤立的“流域面积”（如“十五都港流域面积376km2”是流域尺度，不是水库集雨面积）与“省境流域面积”。限定词只认“为/约/达/共”，所以“集雨面积大于50km²的流域”“多在3km²以下”这类泛指不会进来。",
+   "object_bind": true
+  },
+  {
+   "key": "总库容",
+   "layer": "水库特征参数",
+   "unit": "万m3",
+   "aliases": [
+    "总库容"
+   ],
+   "patterns": [
+    "总库容(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>万m3|万m³|亿m3|亿m³)"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "正常蓄水位",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "正常蓄水位"
+   ],
+   "patterns": [
+    "正常蓄水位(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "死水位",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "死水位"
+   ],
+   "patterns": [
+    "死水位(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "汛限水位",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "汛限水位"
+   ],
+   "patterns": [
+    "(?:汛限水位|汛期限制水位)(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "设计洪水位",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "设计洪水位"
+   ],
+   "patterns": [
+    "设计洪水位(?:[（(][^）)]{0,12}[）)])?(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "near_exclude": [
+    "原设计",
+    "原校核",
+    "初步设计",
+    "加固前",
+    "原复核",
+    "历次"
+   ],
+   "near_window": 24,
+   "scope_note": "溪山实测：同一指标有“原设计”61.62 与“本次复核”61.66 两套值，报告自己写明设计洪水成果已变；匹配点前 24 字内出现原设计/原校核/初步设计等历史阶段标记的不计入。",
+   "object_bind": true
+  },
+  {
+   "key": "校核洪水位",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "校核洪水位"
+   ],
+   "patterns": [
+    "校核洪水位(?:[（(][^）)]{0,12}[）)])?(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "near_exclude": [
+    "原设计",
+    "原校核",
+    "初步设计",
+    "加固前",
+    "原复核",
+    "历次"
+   ],
+   "near_window": 24,
+   "scope_note": "同设计洪水位：排除历史阶段的取值。",
+   "object_bind": true
+  },
+  {
+   "key": "坝顶高程",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "坝顶高程"
+   ],
+   "patterns": [
+    "坝顶高程(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "near_exclude": [
+    "所需",
+    "要求达到",
+    "不应低于",
+    "超高"
+   ],
+   "near_window": 8,
+   "scope_note": "“设计所需坝顶高程63.38m”是复核出的要求值，不是现状坝顶，用 near_exclude 排除；窗口取 8 字，免得把紧跟其后的“较现状坝顶高程63.00m”一起排掉。",
+   "object_bind": true
+  },
+  {
+   "key": "最大坝高",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "最大坝高"
+   ],
+   "patterns": [
+    "最大坝高(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "溢洪道堰顶高程",
+   "layer": "水库特征参数",
+   "unit": "m",
+   "aliases": [
+    "溢洪道堰顶高程"
+   ],
+   "patterns": [
+    "堰顶高程(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m)(?![A-Za-z0-9])"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "设计灌溉面积",
+   "layer": "水库特征参数",
+   "unit": "万亩",
+   "aliases": [
+    "设计灌溉面积"
+   ],
+   "patterns": [
+    "设计灌溉面积(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>万亩|亩)"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "实际灌溉面积",
+   "layer": "水库特征参数",
+   "unit": "万亩",
+   "aliases": [
+    "实际灌溉面积"
+   ],
+   "patterns": [
+    "实际灌溉面积(?P<q>约为|约有|约达|大约|共约|近约|近|约|达到|为|达|共)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>万亩|亩)"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric",
+   "object_bind": true
+  },
+  {
+   "key": "设计洪峰流量",
+   "layer": "水库水文成果",
+   "unit": "m3/s",
+   "aliases": [
+    "设计洪峰流量"
+   ],
+   "patterns": [
+    "设计洪峰(?:流量)?(?:为|约|达|：)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m3/s|m³/s)"
+   ],
+   "policy": "info",
+   "mode": "mentions",
+   "object_bind": true
+  },
+  {
+   "key": "校核洪峰流量",
+   "layer": "水库水文成果",
+   "unit": "m3/s",
+   "aliases": [
+    "校核洪峰流量"
+   ],
+   "patterns": [
+    "校核洪峰(?:流量)?(?:为|约|达|：)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m3/s|m³/s)"
+   ],
+   "policy": "info",
+   "mode": "mentions",
+   "object_bind": true
+  },
+  {
+   "key": "洪水标准",
+   "layer": "水库水文成果",
+   "unit": "",
+   "aliases": [
+    "洪水标准"
+   ],
+   "patterns": [
+    "(?P<t>(?:设计|校核)?洪水标准(?:为|是|采用|：)?\\s*(?:P\\s*=\\s*[\\d.]+\\s*[%％]|[\\d.]+\\s*年一遇|同级建筑物洪水标准))"
+   ],
+   "policy": "info",
+   "mode": "text",
+   "scope_note": "文本卡只认长得像标准的写法（30年一遇 / P=3.3% / 同级建筑物洪水标准）；“洪水标准偏低”“《防洪标准》”这类不算取值。",
+   "object_bind": true
+  },
+  {
+   "key": "多年平均径流量",
+   "layer": "水库水文成果",
+   "unit": "",
+   "aliases": [
+    "多年平均径流量"
+   ],
+   "patterns": [
+    "多年平均径流量(?:约|为|达)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>亿m3|亿m³|万m3|万m³)"
+   ],
+   "policy": "info",
+   "mode": "mentions",
+   "object_bind": true
+  }
+ ],
+ "scope_note": "水库包全部 16 张卡都按对象名绑定（object_bind）：字段里的取值要归属到 --area 指定的那座水库。归属判定按段落/章节的主语（先点名的是 {area} 就归它；段落没点名时看 section 路径，如“水库调度规程 / 七星水库 / 防洪调度”）；--area 不在本报告正文里出现时不过滤（兼容单水库报告默认不传 --area 的旧行为）。多水库/梯级电站报告（如一份报告里同时写七星、条铺、军潭、黄家潭）必须用 --area 指定主对象，否则各水库的总库容/正常蓄水位会被池成假冲突。",
+ "tolerance": {
+  "mode": "precision",
+  "description": "两数之差 ≤ 0.5×10^(-min(两者小数位数)) 视为修约一致（61.0 与 61.00 一致）。"
+ },
+ "table_rules_note": "一期不放表格规则；库容曲线、调洪成果表等跨表核对交给 S4 语义复核与计算命题。"
+}

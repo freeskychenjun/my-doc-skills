@@ -1,0 +1,403 @@
+{
+ "schema": "dr-dr/fact-fields@2",
+ "package": "hydro",
+ "domain": "治涝/排涝工程设计报告（可扩展）",
+ "description": "事实卡字段规格 v2：数值指标（按字段目标单位换算，复用 evidence/numeric_units.py）；项目身份（文本）；水文成果（多值、仅罗列不作冲突判定）。",
+ "fields": [
+  {
+   "key": "治理面积",
+   "layer": "规模参数",
+   "unit": "km2",
+   "aliases": [
+    "本次治理面积"
+   ],
+   "patterns": [
+    "治理面积(?:约|为|达到|达)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>km2|km²|km\\^2|平方公里)"
+   ],
+   "scope_include": [
+    "两湖",
+    "新增涝区治理面积",
+    "梳理后本次治理面积"
+   ],
+   "table_rules": [
+    {
+     "caption_hint": "治理面积表",
+     "row_match": "^合计$",
+     "col_match": "^本次治理面积"
+    }
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "易涝面积",
+   "layer": "规模参数",
+   "unit": "km2",
+   "aliases": [
+    "涝区易涝面积"
+   ],
+   "patterns": [
+    "易涝面积(?:约|为|达|达到)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>km2|km²|km\\^2|平方公里)"
+   ],
+   "scope_include": [
+    "两湖"
+   ],
+   "table_rules": [
+    {
+     "caption_hint": "治理面积表",
+     "row_match": "^合计$",
+     "col_match": "^易涝面积"
+    }
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "耕地面积",
+   "layer": "规模参数",
+   "unit": "万亩",
+   "aliases": [
+    "耕地"
+   ],
+   "patterns": [
+    "耕地(?:面积)?(?:约|为|达到|达|约有)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>万亩)"
+   ],
+   "scope_include": [
+    "两湖"
+   ],
+   "policy": "revise_if_majority",
+   "scope_exclude": [
+    "受灾耕地",
+    "受灾"
+   ],
+   "mode": "numeric"
+  },
+  {
+   "key": "人口",
+   "layer": "规模参数",
+   "unit": "万人",
+   "aliases": [
+    "总人口"
+   ],
+   "patterns": [
+    "人口(?:约|为|达)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>万人|人)"
+   ],
+   "scope_include": [
+    "两湖"
+   ],
+   "policy": "comment_on_conflict",
+   "scope_exclude": [
+    "受灾人口",
+    "受灾"
+   ],
+   "mode": "numeric"
+  },
+  {
+   "key": "省境流域面积",
+   "layer": "规模参数",
+   "unit": "km2",
+   "aliases": [
+    "流域面积"
+   ],
+   "patterns": [
+    "省境流域面积(?:约|为)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>km2|km²|km\\^2|平方公里)"
+   ],
+   "scope_include": [
+    "两湖"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "工程总投资",
+   "layer": "投资",
+   "unit": "亿元",
+   "aliases": [
+    "总投资"
+   ],
+   "patterns": [
+    "工程总投资(?:约|为)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>亿元|万元)"
+   ],
+   "scope_include": [
+    "两湖区排涝工程"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "新建泵站数量",
+   "layer": "建设内容",
+   "unit": "座",
+   "aliases": [
+    "新建泵站"
+   ],
+   "patterns": [
+    "新建泵站(?:约|为)?\\s*(?P<v>\\d+)\\s*(?P<u>座)"
+   ],
+   "scope_include": [
+    "建设内容"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "改扩建泵站数量",
+   "layer": "建设内容",
+   "unit": "座",
+   "aliases": [
+    "改扩建泵站",
+    "改建泵站"
+   ],
+   "patterns": [
+    "(?:改扩建|改（扩）建|改\\(扩\\)建|拆除重（改、扩）建|改建)泵站\\s*(?P<v>\\d+)\\s*(?P<u>座)"
+   ],
+   "scope_include": [
+    "建设内容"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "排涝沟及渠系整治长度",
+   "layer": "建设内容",
+   "unit": "km",
+   "aliases": [
+    "排涝沟及渠系整治"
+   ],
+   "patterns": [
+    "排涝沟及渠系整治\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>km|公里|千米)"
+   ],
+   "scope_include": [
+    "建设内容"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "加固治涝圩堤长度",
+   "layer": "建设内容",
+   "unit": "km",
+   "aliases": [
+    "加固治涝圩堤"
+   ],
+   "patterns": [
+    "加固治涝圩堤\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>km|公里|千米)"
+   ],
+   "scope_include": [
+    "建设内容"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "涵闸整治数量",
+   "layer": "建设内容",
+   "unit": "座",
+   "aliases": [
+    "涵闸整治"
+   ],
+   "patterns": [
+    "涵闸整治\\s*(?P<v>\\d+)\\s*(?P<u>座)"
+   ],
+   "scope_include": [
+    "建设内容"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "生产桥整治数量",
+   "layer": "建设内容",
+   "unit": "座",
+   "aliases": [
+    "生产桥整治"
+   ],
+   "patterns": [
+    "生产桥整治\\s*(?P<v>\\d+)\\s*(?P<u>座)"
+   ],
+   "scope_include": [
+    "建设内容"
+   ],
+   "policy": "comment_on_conflict",
+   "mode": "numeric"
+  },
+  {
+   "key": "工程名称",
+   "layer": "项目身份",
+   "mode": "text",
+   "unit": "",
+   "aliases": [],
+   "patterns": [
+    "(?P<t>[\\u4e00-\\u9fff]{0,12}(?:排涝工程|扩容引水改造工程))",
+    "(?:工程名称|项目名称)[：:]\\s*(?P<t>[^\\s，。；]{2,40})"
+   ],
+   "policy": "info"
+  },
+  {
+   "key": "位置",
+   "layer": "项目身份",
+   "mode": "text",
+   "unit": "",
+   "aliases": [],
+   "patterns": [
+    "(?P<t>[\\u4e00-\\u9fff]{2,6}(?:省|自治区)[\\u4e00-\\u9fff]{0,6}(?:市|地区)[\\u4e00-\\u9fff]{0,6}(?:县|区)?)",
+    "(?P<t>[\\u4e00-\\u9fff]{2,6}市[\\u4e00-\\u9fff]{0,4}(?:县|区))"
+   ],
+   "policy": "info",
+   "value_exclude": [
+    "计算",
+    "办法",
+    "除涝",
+    "易涝",
+    "都市",
+    "水利",
+    "勘测",
+    "建设",
+    "根据",
+    "以及",
+    "隶属",
+    "规划"
+   ]
+  },
+  {
+   "key": "流域",
+   "layer": "项目身份",
+   "mode": "text",
+   "unit": "",
+   "aliases": [],
+   "patterns": [
+    "(?P<t>[\\u4e00-\\u9fff]{1,6}(?:流域|水系))"
+   ],
+   "policy": "info",
+   "value_exclude": [
+    "省境",
+    "根据",
+    "以及",
+    "控制",
+    "水文站",
+    "以上",
+    "邻近",
+    "临近",
+    "涉及",
+    "所在",
+    "属于",
+    "与",
+    "及",
+    "兼",
+    "整个",
+    "本",
+    "水库区"
+   ]
+  },
+  {
+   "key": "河流",
+   "layer": "项目身份",
+   "mode": "text",
+   "unit": "",
+   "aliases": [],
+   "patterns": [
+    "(?<=[，。、；：（）()\\s“”「」])(?P<t>[\\u4e00-\\u9fff]{2,4}(?:河|港|江|溪))(?![流域道])",
+    "(?:流经|位于|地处|属|涉及|境内有|主要河流(?:有|为|是)?|又名|名为)(?P<t>[\\u4e00-\\u9fff]{2,4}(?:河|港|江|溪))(?![流域道])",
+    "^(?P<t>[\\u4e00-\\u9fff]{2,4}(?:河|港|江|溪))(?![流域道])"
+   ],
+   "policy": "info"
+  },
+  {
+   "key": "参证站",
+   "layer": "项目身份",
+   "mode": "text",
+   "unit": "",
+   "aliases": [],
+   "patterns": [
+    "(?:参证站|依据站)[^。；\\n]{0,8}?(?:为|是|采用|选择|选取)\\s*(?P<t>[\\u4e00-\\u9fff]{2,12}?(?:水文站|雨量站|水位站|站))",
+    "(?:选择|选用|采用|选取)(?P<t>[\\u4e00-\\u9fff]{2,14}?(?:水文站|雨量站|水位站|站))[^。；\\n]{0,12}?(?:作为|为)[^。；\\n]{0,12}?(?:参证站|依据站)",
+    "(?P<t>[\\u4e00-\\u9fff]{2,10}?(?:水文站|雨量站|水位站))"
+   ],
+   "policy": "info",
+   "require_context": [
+    "参证站",
+    "依据站",
+    "参证",
+    "依据"
+   ]
+  },
+  {
+   "key": "重现期标准",
+   "layer": "水文成果",
+   "mode": "mentions",
+   "unit": "年",
+   "aliases": [],
+   "patterns": [
+    "(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[～~—-]\\s*\\d+(?:\\.\\d+)?)?)\\s*年一遇"
+   ],
+   "policy": "info",
+   "require_context": [
+    "标准"
+   ]
+  },
+  {
+   "key": "设计洪峰",
+   "layer": "水文成果",
+   "mode": "mentions",
+   "unit": "m3/s",
+   "aliases": [],
+   "patterns": [
+    "设计洪峰(?:流量)?[^。；\\n]{0,8}?(?:为|约|达到|达)?\\s*(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[～~]\\s*\\d+(?:\\.\\d+)?)?)\\s*(?P<u>m3/s|m³/s)",
+    "洪峰流量(?:为|约|达|达到|分别)?[^。；\\n]{0,6}?\\s*(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[～~]\\s*\\d+(?:\\.\\d+)?)?)\\s*(?P<u>m3/s|m³/s)"
+   ],
+   "policy": "info"
+  },
+  {
+   "key": "设计洪量",
+   "layer": "水文成果",
+   "mode": "mentions",
+   "unit": "亿m3",
+   "aliases": [],
+   "patterns": [
+    "设计洪量[^。；\\n]{0,10}?(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>亿m3|亿m³|万m3|万m³|m3|m³)",
+    "洪量(?:分别)?(?:为|约|达|达到)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>亿m3|亿m³|万m3|万m³)"
+   ],
+   "policy": "info"
+  },
+  {
+   "key": "径流深",
+   "layer": "水文成果",
+   "mode": "mentions",
+   "unit": "mm",
+   "aliases": [],
+   "patterns": [
+    "径流深[^。；\\n]{0,6}?(?:为|约|达|达到)?\\s*(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mm|毫米)"
+   ],
+   "policy": "info"
+  },
+  {
+   "key": "排涝模数",
+   "layer": "水文成果",
+   "mode": "mentions",
+   "unit": "m3/s/km2",
+   "aliases": [],
+   "patterns": [
+    "(?:排涝模数|抽排模数|自排模数)[^。；\\n]{0,12}?(?:约为|为|约|达到|达|按)?\\s*(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[～~]\\s*\\d+(?:\\.\\d+)?)?)\\s*(?P<u>m3/s/km2|m³/s/km²|m3/s/km²|m³/s/km2|m3/\\(s·km2\\)|m3/\\(s·km²\\))"
+   ],
+   "policy": "info"
+  },
+  {
+   "key": "设计水位",
+   "layer": "水文成果",
+   "mode": "mentions",
+   "unit": "m",
+   "aliases": [],
+   "patterns": [
+    "设计水位(?:为|约|达到|达)?\\s*(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[～~]\\s*\\d+(?:\\.\\d+)?)?)\\s*(?P<u>m|米)",
+    "设计水位[^。；\\n]{0,16}?(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>m|米)"
+   ],
+   "policy": "info"
+  }
+ ],
+ "table_rules_note": "caption_hint 匹配表题；row_match 在行前三列用正则找合计行；col_match 用正则匹配由表头前两行拼接成的列标题。",
+ "tolerance": {
+  "mode": "precision",
+  "description": "两数之差 ≤ 0.5×10^(-min(两者小数位数)) 视为修约一致（如 781 与 780.66 一致；17.95 与 17.96 不一致）。"
+ },
+ "unit_conversion": "复用 scripts/evidence/numeric_units.py 的 UNITS/convert；字段只声明目标单位 unit，不再逐字段复制换算表。"
+}

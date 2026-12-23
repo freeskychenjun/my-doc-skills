@@ -1,0 +1,20 @@
+# 运行产物与本地证据（体积大，可由流水线重跑再生）
+_run/*
+!_run/_backup/
+_run/_backup/*
+# 改“约数识别”之前的字段配置备份：别处没有，入库留底（deep_snapshot 备份与现行金标准相同，不入库）
+!_run/_backup/fact_fields.pre-approx-20261219.json
+# tests/SELF_TEST.md 与 交付报告.md 引用的单元测试日志
+!_run/selftest_rework_unit.txt
+
+# 样例报告（输入资料，27 MB docx）
+测试报告/
+
+# Python 缓存与测试缓存
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 本机杂项
+.DS_Store
+Thumbs.db

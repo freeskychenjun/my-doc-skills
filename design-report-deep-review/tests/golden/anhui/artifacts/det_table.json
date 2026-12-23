@@ -1,0 +1,1544 @@
+[
+ {
+  "id": 1,
+  "pid": "T001",
+  "caption": "东淝闸上、闸下站日均水位统计成果表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 74,
+  "ncols": 10,
+  "header": [
+   "年份",
+   "闸上最大\n水位（m）",
+   "发生\n月－日",
+   "相应闸下\n水位（m）",
+   "闸上水位高于以下\n水位天数（天）",
+   "",
+   "水头差\n（闸下水位－闸上水位的天数）",
+   ""
+  ],
+  "n_checks": 8,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C1",
+    "stated": 20.22,
+    "computed": 20.1955,
+    "status": "info",
+    "note": "列='闸上最大\n水位（m）' 偏差+0.02"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C3",
+    "stated": 20.52,
+    "computed": 20.5159,
+    "status": "info",
+    "note": "列='相应闸下\n水位（m）' 偏差+0.00"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C4",
+    "stated": 94.0,
+    "computed": 91.9403,
+    "status": "info",
+    "note": "列='闸上水位高于以下\n水位天数（' 偏差+2.06"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C5",
+    "stated": 45.0,
+    "computed": 43.7059,
+    "status": "info",
+    "note": "列='' 偏差+1.29"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C6",
+    "stated": 29.0,
+    "computed": 28.6557,
+    "status": "info",
+    "note": "列='水头差\n（闸下水位－闸上水位' 偏差+0.34"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C7",
+    "stated": 19.0,
+    "computed": 18.1765,
+    "status": "info",
+    "note": "列='' 偏差+0.82"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C8",
+    "stated": 11.0,
+    "computed": 10.55,
+    "status": "info",
+    "note": "列='' 偏差+0.45"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R73C9",
+    "stated": 20.0,
+    "computed": 20.8,
+    "status": "info",
+    "note": "列='年最大连续关闸天数（天）' 偏差-0.80"
+   }
+  ]
+ },
+ {
+  "id": 17,
+  "pid": "T017",
+  "caption": "瓦埠湖流域各时段暴雨统计参数及设计暴雨量成果表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 10,
+  "ncols": 7,
+  "header": [
+   "时段（天）",
+   "",
+   "1",
+   "3",
+   "7",
+   "15",
+   "30"
+  ],
+  "n_checks": 5,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行平均(信息)",
+    "loc": "R1C2",
+    "stated": 68.0,
+    "computed": 99.4625,
+    "status": "info",
+    "note": "列='1' 偏差-31.46"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R1C3",
+    "stated": 108.2,
+    "computed": 169.4813,
+    "status": "info",
+    "note": "列='3' 偏差-61.28"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R1C4",
+    "stated": 144.6,
+    "computed": 226.2438,
+    "status": "info",
+    "note": "列='7' 偏差-81.64"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R1C5",
+    "stated": 194.5,
+    "computed": 304.2312,
+    "status": "info",
+    "note": "列='15' 偏差-109.73"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R1C6",
+    "stated": 265.7,
+    "computed": 415.4187,
+    "status": "info",
+    "note": "列='30' 偏差-149.72"
+   }
+  ]
+ },
+ {
+  "id": 19,
+  "pid": "T019",
+  "caption": "瓦埠湖流域24小时单位线            单位：m3/s",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 2,
+  "ncols": 8,
+  "header": [
+   "1d",
+   "2d",
+   "3d",
+   "4d",
+   "5d",
+   "6d",
+   "7d",
+   "合计"
+  ],
+  "n_checks": 1,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "列合计",
+    "loc": "R1C7",
+    "stated": 518.4,
+    "computed": 518.5,
+    "status": "pass"
+   }
+  ]
+ },
+ {
+  "id": 20,
+  "pid": "T020",
+  "caption": "瓦埠湖流域典型年（2015年）P=20%设计涝水过程",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 36,
+  "ncols": 5,
+  "header": [
+   "时间",
+   "典型年降雨\n（mm）",
+   "设计暴雨\n（mm）",
+   "设计净雨\n（mm）",
+   "设计涝水过程\n(m3/s)"
+  ],
+  "n_checks": 10,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R31C1",
+    "stated": 72.1,
+    "computed": 72.1,
+    "status": "info",
+    "note": "列='典型年降雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R31C2",
+    "stated": 87.3,
+    "computed": 87.31,
+    "status": "info",
+    "note": "列='设计暴雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R32C1",
+    "stated": 149.2,
+    "computed": 72.1,
+    "status": "info",
+    "note": "列='典型年降雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R32C2",
+    "stated": 141.4,
+    "computed": 87.31,
+    "status": "info",
+    "note": "列='设计暴雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R33C1",
+    "stated": 190.4,
+    "computed": 72.1,
+    "status": "info",
+    "note": "列='典型年降雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R33C2",
+    "stated": 189.0,
+    "computed": 87.31,
+    "status": "info",
+    "note": "列='设计暴雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R34C1",
+    "stated": 256.4,
+    "computed": 72.1,
+    "status": "info",
+    "note": "列='典型年降雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R34C2",
+    "stated": 254.2,
+    "computed": 87.31,
+    "status": "info",
+    "note": "列='设计暴雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R35C1",
+    "stated": 351.5,
+    "computed": 72.1,
+    "status": "info",
+    "note": "列='典型年降雨\n（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R35C2",
+    "stated": 347.3,
+    "computed": 87.31,
+    "status": "info",
+    "note": "列='设计暴雨\n（mm）' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 21,
+  "pid": "T021",
+  "caption": "瓦埠湖流域典型年（2007年）P=20%设计涝水过程线",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 36,
+  "ncols": 5,
+  "header": [
+   "时间",
+   "典型年降雨（mm）",
+   "设计暴雨（mm）",
+   "设计净雨（mm）",
+   "设计涝水过程(m3/s)"
+  ],
+  "n_checks": 10,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R31C1",
+    "stated": 88.1,
+    "computed": 88.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R31C2",
+    "stated": 87.3,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R32C1",
+    "stated": 147.0,
+    "computed": 88.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R32C2",
+    "stated": 141.4,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R33C1",
+    "stated": 232.5,
+    "computed": 88.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R33C2",
+    "stated": 189.0,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R34C1",
+    "stated": 295.1,
+    "computed": 88.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R34C2",
+    "stated": 254.2,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R35C1",
+    "stated": 385.1,
+    "computed": 88.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R35C2",
+    "stated": 347.3,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 22,
+  "pid": "T022",
+  "caption": "瓦埠湖流域典型年（2005年）P=20%设计涝水过程线",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 36,
+  "ncols": 5,
+  "header": [
+   "时间",
+   "典型年降雨（mm）",
+   "设计暴雨（mm）",
+   "设计净雨（mm）",
+   "设计涝水过程(m3/s)"
+  ],
+  "n_checks": 10,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R31C1",
+    "stated": 91.1,
+    "computed": 91.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R31C2",
+    "stated": 87.3,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R32C1",
+    "stated": 140.0,
+    "computed": 91.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R32C2",
+    "stated": 141.4,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R33C1",
+    "stated": 242.7,
+    "computed": 91.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R33C2",
+    "stated": 189.0,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R34C1",
+    "stated": 255.1,
+    "computed": 91.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R34C2",
+    "stated": 254.2,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R35C1",
+    "stated": 377.1,
+    "computed": 91.1,
+    "status": "info",
+    "note": "列='典型年降雨（mm）' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R35C2",
+    "stated": 347.3,
+    "computed": 87.3,
+    "status": "info",
+    "note": "列='设计暴雨（mm）' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 39,
+  "pid": "T039",
+  "caption": "8月～次年3月逐月平均设计水位和设计洪水位成果表  单位：m",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 9,
+  "ncols": 10,
+  "header": [
+   "断面",
+   "项目",
+   "8月",
+   "9月",
+   "10月",
+   "11月",
+   "12月",
+   "1月"
+  ],
+  "n_checks": 32,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C2",
+    "stated": 20.5,
+    "computed": 22.5325,
+    "status": "info",
+    "note": "列='8月' 偏差-2.03"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C3",
+    "stated": 19.11,
+    "computed": 21.2,
+    "status": "info",
+    "note": "列='9月' 偏差-2.09"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C4",
+    "stated": 18.82,
+    "computed": 20.4,
+    "status": "info",
+    "note": "列='10月' 偏差-1.58"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C5",
+    "stated": 18.74,
+    "computed": 19.5175,
+    "status": "info",
+    "note": "列='11月' 偏差-0.78"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C6",
+    "stated": 18.49,
+    "computed": 18.585,
+    "status": "info",
+    "note": "列='12月' 偏差-0.10"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C7",
+    "stated": 18.5,
+    "computed": 18.4975,
+    "status": "info",
+    "note": "列='1月' 偏差+0.00"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C8",
+    "stated": 18.54,
+    "computed": 18.52,
+    "status": "info",
+    "note": "列='2月' 偏差+0.02"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R3C9",
+    "stated": 18.59,
+    "computed": 19.0475,
+    "status": "info",
+    "note": "列='3月' 偏差-0.46"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C2",
+    "stated": 20.98,
+    "computed": 22.5325,
+    "status": "info",
+    "note": "列='8月' 偏差-1.55"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C3",
+    "stated": 20.22,
+    "computed": 21.2,
+    "status": "info",
+    "note": "列='9月' 偏差-0.98"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C4",
+    "stated": 19.65,
+    "computed": 20.4,
+    "status": "info",
+    "note": "列='10月' 偏差-0.75"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C5",
+    "stated": 19.19,
+    "computed": 19.5175,
+    "status": "info",
+    "note": "列='11月' 偏差-0.33"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C6",
+    "stated": 18.61,
+    "computed": 18.585,
+    "status": "info",
+    "note": "列='12月' 偏差+0.02"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C7",
+    "stated": 18.58,
+    "computed": 18.4975,
+    "status": "info",
+    "note": "列='1月' 偏差+0.08"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C8",
+    "stated": 18.65,
+    "computed": 18.52,
+    "status": "info",
+    "note": "列='2月' 偏差+0.13"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R4C9",
+    "stated": 18.69,
+    "computed": 19.0475,
+    "status": "info",
+    "note": "列='3月' 偏差-0.36"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C2",
+    "stated": 20.93,
+    "computed": 22.5325,
+    "status": "info",
+    "note": "列='8月' 偏差-1.60"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C3",
+    "stated": 19.1,
+    "computed": 21.2,
+    "status": "info",
+    "note": "列='9月' 偏差-2.10"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C4",
+    "stated": 18.54,
+    "computed": 20.4,
+    "status": "info",
+    "note": "列='10月' 偏差-1.86"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C5",
+    "stated": 18.29,
+    "computed": 19.5175,
+    "status": "info",
+    "note": "列='11月' 偏差-1.23"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C6",
+    "stated": 18.11,
+    "computed": 18.585,
+    "status": "info",
+    "note": "列='12月' 偏差-0.48"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C7",
+    "stated": 18.05,
+    "computed": 18.4975,
+    "status": "info",
+    "note": "列='1月' 偏差-0.45"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C8",
+    "stated": 18.04,
+    "computed": 18.52,
+    "status": "info",
+    "note": "列='2月' 偏差-0.48"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C9",
+    "stated": 18.24,
+    "computed": 19.0475,
+    "status": "info",
+    "note": "列='3月' 偏差-0.81"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C2",
+    "stated": 21.76,
+    "computed": 22.5325,
+    "status": "info",
+    "note": "列='8月' 偏差-0.77"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C3",
+    "stated": 20.94,
+    "computed": 21.2,
+    "status": "info",
+    "note": "列='9月' 偏差-0.26"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C4",
+    "stated": 19.79,
+    "computed": 20.4,
+    "status": "info",
+    "note": "列='10月' 偏差-0.61"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C5",
+    "stated": 18.99,
+    "computed": 19.5175,
+    "status": "info",
+    "note": "列='11月' 偏差-0.53"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C6",
+    "stated": 18.24,
+    "computed": 18.585,
+    "status": "info",
+    "note": "列='12月' 偏差-0.35"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C7",
+    "stated": 18.24,
+    "computed": 18.4975,
+    "status": "info",
+    "note": "列='1月' 偏差-0.26"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C8",
+    "stated": 18.19,
+    "computed": 18.52,
+    "status": "info",
+    "note": "列='2月' 偏差-0.33"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R8C9",
+    "stated": 18.49,
+    "computed": 19.0475,
+    "status": "info",
+    "note": "列='3月' 偏差-0.56"
+   }
+  ]
+ },
+ {
+  "id": 44,
+  "pid": "T044",
+  "caption": "寿西湖排涝站现状情况表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 6,
+  "ncols": 4,
+  "header": [
+   "泵站名称",
+   "建成时间",
+   "装机（kW/台）",
+   "排涝流量(m3/s)"
+  ],
+  "n_checks": 1,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行合计",
+    "loc": "R5C3",
+    "stated": 93.0,
+    "computed": 93.0,
+    "status": "pass",
+    "note": "列='排涝流量(m3/s)'"
+   }
+  ]
+ },
+ {
+  "id": 45,
+  "pid": "T045",
+  "caption": "寿西湖排涝站现状设计参数表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 12,
+  "ncols": 7,
+  "header": [
+   "站    名",
+   "",
+   "寿西湖排涝站一站",
+   "寿西湖排涝站二站",
+   "寿西湖排涝站三站",
+   "寿西湖排涝站四站",
+   "合计"
+  ],
+  "n_checks": 18,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C2",
+    "stated": 17.9,
+    "computed": 3150.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站一站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C3",
+    "stated": 17.9,
+    "computed": 1600.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站二站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C4",
+    "stated": 17.9,
+    "computed": 2520.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站三站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C5",
+    "stated": 17.9,
+    "computed": 2800.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R7C2",
+    "stated": 16.4,
+    "computed": 16.4,
+    "status": "info",
+    "note": "列='寿西湖排涝站一站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R7C3",
+    "stated": 15.6,
+    "computed": 14.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站二站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R7C4",
+    "stated": 16.4,
+    "computed": 16.4,
+    "status": "info",
+    "note": "列='寿西湖排涝站三站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R7C5",
+    "stated": 16.4,
+    "computed": 16.4,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R10C2",
+    "stated": 25.3,
+    "computed": 3150.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站一站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R10C3",
+    "stated": 25.3,
+    "computed": 1600.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站二站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R10C4",
+    "stated": 25.3,
+    "computed": 2520.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站三站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R10C5",
+    "stated": 25.3,
+    "computed": 2800.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C2",
+    "stated": 17.9,
+    "computed": 16.4,
+    "status": "info",
+    "note": "列='寿西湖排涝站一站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C3",
+    "stated": 17.9,
+    "computed": 14.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站二站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C4",
+    "stated": 17.9,
+    "computed": 16.4,
+    "status": "info",
+    "note": "列='寿西湖排涝站三站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C5",
+    "stated": 17.9,
+    "computed": 16.4,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "列合计",
+    "loc": "R1C6",
+    "stated": 93.0,
+    "computed": 93.0,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R2C6",
+    "stated": 10070.0,
+    "computed": 10070.0,
+    "status": "pass"
+   }
+  ]
+ },
+ {
+  "id": 64,
+  "pid": "T064",
+  "caption": "工程措施分类统计表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 10,
+  "ncols": 10,
+  "header": [
+   "序号",
+   "工程类别",
+   "工程细类",
+   "单位",
+   "瓦埠湖排涝站工程",
+   "淮南市寿县寿西湖洼地区域排涝工程",
+   "淮南市凤台县姚家湖、邱家沟区域排涝工程",
+   "淮南市大通区洛河洼区域排涝工程"
+  ],
+  "n_checks": 9,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "列合计",
+    "loc": "R1C9",
+    "stated": 62.133,
+    "computed": 62.133,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R2C9",
+    "stated": 45.8122,
+    "computed": 45.8122,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R3C9",
+    "stated": 13.0,
+    "computed": 13.0,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R4C9",
+    "stated": 33.0,
+    "computed": 33.0,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R5C9",
+    "stated": 3.0,
+    "computed": 3.0,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R6C9",
+    "stated": 3.0,
+    "computed": 3.0,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R7C9",
+    "stated": 4.0,
+    "computed": 4.0,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R8C9",
+    "stated": 20.4,
+    "computed": 20.4,
+    "status": "pass"
+   },
+   {
+    "type": "列合计",
+    "loc": "R9C9",
+    "stated": 27.6,
+    "computed": 27.6,
+    "status": "pass"
+   }
+  ]
+ },
+ {
+  "id": 71,
+  "pid": "T071",
+  "caption": "泵站特征水位成果表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 14,
+  "ncols": 3,
+  "header": [
+   "项目",
+   "",
+   "设计水位（m）"
+  ],
+  "n_checks": 8,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R2C2",
+    "stated": 21.0,
+    "computed": 25.8,
+    "status": "info",
+    "note": "列='设计水位（m）' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R4C2",
+    "stated": 17.9,
+    "computed": 4.02,
+    "status": "info",
+    "note": "列='设计水位（m）' 供语义核查"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R5C2",
+    "stated": 18.41,
+    "computed": 19.032,
+    "status": "info",
+    "note": "列='设计水位（m）' 偏差-0.62"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R7C2",
+    "stated": 24.28,
+    "computed": 25.8,
+    "status": "info",
+    "note": "列='设计水位（m）' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R9C2",
+    "stated": 17.98,
+    "computed": 4.02,
+    "status": "info",
+    "note": "列='设计水位（m）' 供语义核查"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R10C2",
+    "stated": 19.52,
+    "computed": 19.032,
+    "status": "info",
+    "note": "列='设计水位（m）' 偏差+0.49"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R12C2",
+    "stated": 6.38,
+    "computed": 25.8,
+    "status": "info",
+    "note": "列='设计水位（m）' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R13C2",
+    "stated": 0.0,
+    "computed": 4.02,
+    "status": "info",
+    "note": "列='设计水位（m）' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 76,
+  "pid": "T076",
+  "caption": "泵站特征参数",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 16,
+  "ncols": 3,
+  "header": [
+   "站    名",
+   "",
+   "寿西湖排涝站四站"
+  ],
+  "n_checks": 7,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最小值(信息)",
+    "loc": "R4C2",
+    "stated": 15.0,
+    "computed": 7.87,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R5C2",
+    "stated": 17.9,
+    "computed": 27.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R6C2",
+    "stated": 19.9,
+    "computed": 27.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R8C2",
+    "stated": 17.9,
+    "computed": 7.87,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R9C2",
+    "stated": 25.8,
+    "computed": 27.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R14C2",
+    "stated": 0.0,
+    "computed": 7.87,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R15C2",
+    "stated": 10.8,
+    "computed": 27.0,
+    "status": "info",
+    "note": "列='寿西湖排涝站四站' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 78,
+  "pid": "T078",
+  "caption": "方案投资表",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 12,
+  "ncols": 6,
+  "header": [
+   "方案",
+   "分类",
+   "",
+   "单位",
+   "工程量",
+   "投资（万元）"
+  ],
+  "n_checks": 2,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "行合计(信息-多合计行未定分组)",
+    "loc": "R8C5",
+    "stated": 12635.0,
+    "computed": 27285.0,
+    "status": "info",
+    "note": "列='投资（万元）' 供语义核查"
+   },
+   {
+    "type": "行合计(信息-多合计行未定分组)",
+    "loc": "R11C5",
+    "stated": 10220.0,
+    "computed": 27285.0,
+    "status": "info",
+    "note": "列='投资（万元）' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 88,
+  "pid": "T088",
+  "caption": "泵站特征参数",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 16,
+  "ncols": 6,
+  "header": [
+   "项目",
+   "",
+   "单位",
+   "本次复核",
+   "原设计",
+   ""
+  ],
+  "n_checks": 10,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R5C3",
+    "stated": 16.2,
+    "computed": 24.4,
+    "status": "info",
+    "note": "列='本次复核' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R5C4",
+    "stated": 16.9,
+    "computed": 25.7,
+    "status": "info",
+    "note": "列='原设计' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R6C3",
+    "stated": 14.7,
+    "computed": 8.2,
+    "status": "info",
+    "note": "列='本次复核' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R6C4",
+    "stated": 15.4,
+    "computed": 10.8,
+    "status": "info",
+    "note": "列='原设计' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R10C3",
+    "stated": 24.4,
+    "computed": 24.4,
+    "status": "info",
+    "note": "列='本次复核' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R10C4",
+    "stated": 24.4,
+    "computed": 25.7,
+    "status": "info",
+    "note": "列='原设计' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C3",
+    "stated": 16.7,
+    "computed": 8.2,
+    "status": "info",
+    "note": "列='本次复核' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C4",
+    "stated": 16.9,
+    "computed": 10.8,
+    "status": "info",
+    "note": "列='原设计' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R14C3",
+    "stated": 9.7,
+    "computed": 24.4,
+    "status": "info",
+    "note": "列='本次复核' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R15C3",
+    "stated": 0.5,
+    "computed": 8.2,
+    "status": "info",
+    "note": "列='本次复核' 供语义核查"
+   }
+  ]
+ },
+ {
+  "id": 96,
+  "pid": "T096",
+  "caption": "泵站特征参数",
+  "section": "项目建设的必要性和任务 / 项目建设外部条件",
+  "nrows": 16,
+  "ncols": 6,
+  "header": [
+   "项目",
+   "",
+   "单位",
+   "丰收排涝站",
+   "长王排涝站",
+   "马城南排涝站"
+  ],
+  "n_checks": 24,
+  "n_fail": 0,
+  "n_warn": 0,
+  "checks": [
+   {
+    "type": "最大值(信息)",
+    "loc": "R4C3",
+    "stated": 24.02,
+    "computed": 24.02,
+    "status": "info",
+    "note": "列='丰收排涝站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R4C4",
+    "stated": 24.16,
+    "computed": 24.16,
+    "status": "info",
+    "note": "列='长王排涝站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R4C5",
+    "stated": 24.0,
+    "computed": 24.0,
+    "status": "info",
+    "note": "列='马城南排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R6C3",
+    "stated": 21.5,
+    "computed": 1.45,
+    "status": "info",
+    "note": "列='丰收排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R6C4",
+    "stated": 21.5,
+    "computed": 1.8,
+    "status": "info",
+    "note": "列='长王排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R6C5",
+    "stated": 21.5,
+    "computed": 1.1,
+    "status": "info",
+    "note": "列='马城南排涝站' 供语义核查"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C3",
+    "stated": 22.51,
+    "computed": 13.5557,
+    "status": "info",
+    "note": "列='丰收排涝站' 偏差+8.95"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C4",
+    "stated": 22.62,
+    "computed": 13.7229,
+    "status": "info",
+    "note": "列='长王排涝站' 偏差+8.90"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R7C5",
+    "stated": 22.1,
+    "computed": 13.8371,
+    "status": "info",
+    "note": "列='马城南排涝站' 偏差+8.26"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R9C3",
+    "stated": 21.5,
+    "computed": 24.02,
+    "status": "info",
+    "note": "列='丰收排涝站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R9C4",
+    "stated": 21.5,
+    "computed": 24.16,
+    "status": "info",
+    "note": "列='长王排涝站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R9C5",
+    "stated": 21.5,
+    "computed": 24.0,
+    "status": "info",
+    "note": "列='马城南排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C3",
+    "stated": 20.5,
+    "computed": 1.45,
+    "status": "info",
+    "note": "列='丰收排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C4",
+    "stated": 20.0,
+    "computed": 1.8,
+    "status": "info",
+    "note": "列='长王排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R11C5",
+    "stated": 20.5,
+    "computed": 1.1,
+    "status": "info",
+    "note": "列='马城南排涝站' 供语义核查"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R12C3",
+    "stated": 21.0,
+    "computed": 13.5557,
+    "status": "info",
+    "note": "列='丰收排涝站' 偏差+7.44"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R12C4",
+    "stated": 20.5,
+    "computed": 13.7229,
+    "status": "info",
+    "note": "列='长王排涝站' 偏差+6.78"
+   },
+   {
+    "type": "行平均(信息)",
+    "loc": "R12C5",
+    "stated": 21.0,
+    "computed": 13.8371,
+    "status": "info",
+    "note": "列='马城南排涝站' 偏差+7.16"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R14C3",
+    "stated": 3.52,
+    "computed": 24.02,
+    "status": "info",
+    "note": "列='丰收排涝站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R14C4",
+    "stated": 4.16,
+    "computed": 24.16,
+    "status": "info",
+    "note": "列='长王排涝站' 供语义核查"
+   },
+   {
+    "type": "最大值(信息)",
+    "loc": "R14C5",
+    "stated": 3.5,
+    "computed": 24.0,
+    "status": "info",
+    "note": "列='马城南排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R15C3",
+    "stated": 0.0,
+    "computed": 1.45,
+    "status": "info",
+    "note": "列='丰收排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R15C4",
+    "stated": 0.0,
+    "computed": 1.8,
+    "status": "info",
+    "note": "列='长王排涝站' 供语义核查"
+   },
+   {
+    "type": "最小值(信息)",
+    "loc": "R15C5",
+    "stated": 0.0,
+    "computed": 1.1,
+    "status": "info",
+    "note": "列='马城南排涝站' 供语义核查"
+   }
+  ]
+ }
+]
