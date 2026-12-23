@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""comment_briefs.py — S7 批注提要：给每条 Word 批注写一行要点 + 一行建议。
+"""comment_briefs.py — S7 批注提要：给每条 Word 批注写一行要点 + 问题描述 + 一行建议。
 
-Word 批注框只放作者一眼能看完的两行（【等级】要点 / 建议：动作），完整依据留
+Word 批注框放三行（【等级】要点 / 问题描述 / 建议：动作），完整依据留
 校审报告。摘要交给使用本 skill 的模型写（脚本不调用 LLM），脚本只做两件事：
 
   --prepare  读 issues.json → 生成任务书 tasks/S7-comment-brief.md 与输入
              tasks/S7-comment-brief.input.json（每条带 id/等级/主题/引文/问题/建议）
-  --collect  校验 tasks/out/S7-comment-brief.json（每条 {id,title,advice}，标题≤22字、
-             建议≤24字、无段落号/问题编号/证据等级）→ 写 writeback/comment_briefs.json，
+  --collect  校验 tasks/out/S7-comment-brief.json（每条 {id,title,detail,advice}，标题≤22字、
+             问题描述≤150字、建议≤50字、无段落号/问题编号/证据等级）→ 写 writeback/comment_briefs.json，
              供 attach_comments 使用
 
 没有提要文件时 attach_comments 仍可工作（用 comment_format 的确定性压缩兜底），
@@ -29,7 +29,8 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 
-from comment_format import (ADVICE_MAX, TITLE_MAX, SEV_LABEL, validate_brief)  # noqa: E402
+from comment_format import (ADVICE_MAX, BRIEF_DETAIL_MAX, TITLE_MAX, SEV_LABEL,  # noqa: E402
+                            validate_brief, _clean)
 
 TEMPLATE = ROOT / "templates" / "prompts" / "s7_comment_brief.md"
 
@@ -68,7 +69,8 @@ def prepare(run: Path):
     lines.append("")
     lines.append(f"- 输入：`tasks/S7-comment-brief.input.json`（{len(payload)} 条）")
     lines.append("- 输出：`tasks/out/S7-comment-brief.json`")
-    lines.append(f"- 每条字段：`id`、`title`（≤{TITLE_MAX} 字）、`advice`（≤{ADVICE_MAX} 字）")
+    lines.append(f"- 每条字段：`id`、`title`（≤{TITLE_MAX} 字）、`detail`（问题描述，≤{BRIEF_DETAIL_MAX} 字）、"
+                 f"`advice`（≤{ADVICE_MAX} 字）")
     lines.append("")
     if TEMPLATE.exists():
         lines.append(TEMPLATE.read_text(encoding="utf-8").strip())
@@ -127,14 +129,14 @@ def collect(run: Path, src: str = ""):
             errors.append(f"{iid}: " + "；".join(errs))
             continue
         briefs[iid] = {
-            "title": title, "advice": advice,
+            "title": title, "detail": _clean(b.get("detail")), "advice": advice,
             "loc": it.get("loc"), "quote": it.get("quote"),
         }
     missing = [i for i in todo_ids if i not in briefs]
     rep = {
         "source": str(path), "issues": len(todo_ids), "briefs": len(briefs),
         "missing": missing, "errors": errors,
-        "limits": {"title": TITLE_MAX, "advice": ADVICE_MAX},
+        "limits": {"title": TITLE_MAX, "detail": BRIEF_DETAIL_MAX, "advice": ADVICE_MAX},
         "collected_at": _dt.datetime.now().isoformat(timespec="seconds"),
     }
     wb = run / "writeback"

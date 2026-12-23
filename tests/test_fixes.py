@@ -299,15 +299,21 @@ class ConciseCommentsTests(unittest.TestCase):
               "detail": "很长的论证" * 20, "suggest": "很长的建议" * 20,
               "fix": "comment", "source": "semantic"}
         text = issue_comment(it, brief={"title": "整段疑为他项目文字误植",
+                                        "detail": "本段出现152.0m、宜春市等他项目内容，与本报告工程规模和所在地不符。",
                                         "advice": "删除本段并全文排查残留"})
-        self.assertEqual(text, "【严重】整段疑为他项目文字误植\n建议：删除本段并全文排查残留")
-        ok = validate_brief({"title": "短标题", "advice": "短建议"})
+        self.assertEqual(text, "【严重】整段疑为他项目文字误植\n"
+                               "本段出现152.0m、宜春市等他项目内容，与本报告工程规模和所在地不符。\n"
+                               "建议：删除本段并全文排查残留")
+        ok = validate_brief({"title": "短标题", "detail": "具体问题描述", "advice": "短建议"})
         self.assertEqual(ok[2], [])
-        self.assertTrue(validate_brief({"title": "题" * 30, "advice": "建议"})[2])
-        self.assertTrue(validate_brief({"title": "标题", "advice": "议" * 30})[2])
-        self.assertTrue(validate_brief({"title": "见P0123", "advice": "改"})[2])
-        self.assertTrue(validate_brief({"title": "标题", "advice": "依据E2"})[2])
-        self.assertTrue(validate_brief({"title": "", "advice": "改"})[2])
+        self.assertTrue(validate_brief({"title": "短标题", "advice": "短建议"})[2])  # 缺 detail
+        self.assertTrue(validate_brief({"title": "短标题", "detail": "问" * 151, "advice": "短建议"})[2])
+        self.assertTrue(validate_brief({"title": "题" * 30, "detail": "具体问题描述", "advice": "建议"})[2])
+        self.assertTrue(validate_brief({"title": "标题", "detail": "具体问题描述", "advice": "议" * 60})[2])
+        self.assertTrue(validate_brief({"title": "见P0123", "detail": "具体问题描述", "advice": "改"})[2])
+        self.assertTrue(validate_brief({"title": "标题", "detail": "具体问题描述", "advice": "依据E2"})[2])
+        self.assertTrue(validate_brief({"title": "标题", "detail": "见T013", "advice": "改"})[2])
+        self.assertTrue(validate_brief({"title": "", "detail": "具体问题描述", "advice": "改"})[2])
 
     def test_clip_prefers_sentence_boundary(self):
         from comment_format import _clip
@@ -389,14 +395,19 @@ class CommentBriefsTests(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertFalse((self.base / "writeback" / "comment_briefs.json").exists())
         # 合法提要入库
-        good = [{"id": "I0001", "title": "进水口平台顶高程36.60m疑误", "advice": "同部位为36.00m，请核实改值"},
-                {"id": "I0002", "title": "正常蓄水位出现2种取值", "advice": "核实统一：26.50m与152.0m"}]
+        good = [{"id": "I0001", "title": "进水口平台顶高程36.60m疑误",
+                 "detail": "本处写36.60m，同部位为36.00m，相差0.60m。",
+                 "advice": "同部位为36.00m，请核实改值"},
+                {"id": "I0002", "title": "正常蓄水位出现2种取值",
+                 "detail": "正常蓄水位在文中出现26.50m与152.0m两种取值。",
+                 "advice": "核实统一：26.50m与152.0m"}]
         (self.base / "tasks" / "out" / "S7-comment-brief.json").write_text(
             json.dumps(good, ensure_ascii=False), encoding="utf-8")
         p = run_py([ROOT / "scripts/writeback/comment_briefs.py", "--run", self.base, "--collect"])
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         saved = json.loads((self.base / "writeback" / "comment_briefs.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["briefs"]["I0001"]["title"], "进水口平台顶高程36.60m疑误")
+        self.assertEqual(saved["briefs"]["I0001"]["detail"], "本处写36.60m，同部位为36.00m，相差0.60m。")
         self.assertEqual(saved["briefs"]["I0001"]["loc"], ["P0003"])
 
 

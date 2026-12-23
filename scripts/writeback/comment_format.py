@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
-"""Word 批注的面向用户排版：一行要点 + 一行建议，全文见校审报告。
+"""Word 批注的面向用户排版：一行要点 + 一段问题描述 + 一行建议，全文见校审报告。
 
 批注框是作者逐条处理的工作提示，不是审稿意见的容器：
   【严重】整段疑为他项目文字误植
+  该段出现152.0m、宜春市等他项目内容，与本报告工程规模和所在地不符，疑整段误植。
   建议：删除本段并全文排查152.0m/宜春市等残留。
 
 - 首选 S7 批注提要（writeback/comment_briefs.json，模型按任务书写，标题≤22字、
-  建议≤24字）；没有提要时用下面的确定性压缩兜底，保证批注始终短、能扫读。
+  问题描述≤150字、建议≤50字）；没有提要时用下面的确定性压缩兜底（两行），
+  保证批注始终短、能扫读。
 - 不暴露内部字段（问题编号/证据等级/检查包/P 段落号），不复述原文引文，也不
   再写“详情见校审报告。”——完整依据留在校审报告与 issues.json。
 供 attach_comments 与 build_rewrites 共用。"""
@@ -27,9 +29,10 @@ FIX_LABEL = {
     "revise": "已按修订模式修改（请核对后接受或拒绝）",
 }
 
-# 批注排版预算（含标点）：一行要点、一行建议，作者一眼能看完。
+# 批注排版预算（含标点）：一行要点 + 问题描述 + 一行建议，作者不打开报告也能看懂。
 TITLE_MAX = 22
-ADVICE_MAX = 24
+ADVICE_MAX = 50
+BRIEF_DETAIL_MAX = 150
 # 兼容旧调用（build_rewrites 的修订依据、旧测试）
 DETAIL_MAX = 96
 SUGGEST_MAX = 72
@@ -382,14 +385,19 @@ def validate_brief(b):
     if not isinstance(b, dict):
         return "", "", ["不是对象"]
     title = _clean(b.get("title"))
+    detail = _clean(b.get("detail"))
     advice = _clean(b.get("advice"))
     if not title:
         errs.append("缺 title")
     elif len(title) > TITLE_MAX:
         errs.append(f"title 超长 {len(title)}>{TITLE_MAX}")
+    if not detail:
+        errs.append("缺 detail（问题描述）")
+    elif len(detail) > BRIEF_DETAIL_MAX:
+        errs.append(f"detail 超长 {len(detail)}>{BRIEF_DETAIL_MAX}")
     if advice and len(advice) > ADVICE_MAX:
         errs.append(f"advice 超长 {len(advice)}>{ADVICE_MAX}")
-    for name, val in (("title", title), ("advice", advice)):
+    for name, val in (("title", title), ("detail", detail), ("advice", advice)):
         if "\n" in val or "\r" in val:
             errs.append(f"{name} 含换行")
         if _INTERNAL_RE.search(val):
@@ -400,23 +408,28 @@ def validate_brief(b):
 
 
 def issue_comment(it, pm=None, tm=None, brief=None):
-    """普通校审意见批注（fix=comment）：一行要点、一行建议。
+    """普通校审意见批注（fix=comment）：一行要点、一段问题描述、一行建议。
 
-    brief 来自 S7 批注提要（{'title','advice'}）；没有时走确定性兜底。
+    brief 来自 S7 批注提要（{'title','detail','advice'}）；没有时走确定性兜底（两行）。
     """
     sev = SEV_LABEL.get(str(it.get("sev") or "").upper())
     b = brief if isinstance(brief, dict) else it.get("comment_brief")
-    title, advice = "", ""
+    title, detail, advice = "", "", ""
     if isinstance(b, dict):
         title = _clean(b.get("title"))
+        detail = _clean(b.get("detail"))
         advice = _clean(b.get("advice"))
     if not title:
         title, fb_advice = _fallback_brief(it, pm, tm)
         advice = advice or fb_advice
     title = _clip(title, TITLE_MAX)
+    if detail:
+        detail = _clip(detail, BRIEF_DETAIL_MAX)
     if advice:
         advice = _clip(advice, ADVICE_MAX)
     lines = [f"【{sev}】{title}" if sev else f"【{title}】"]
+    if detail:
+        lines.append(detail)
     if advice:
         lines.append(f"建议：{advice}")
     return "\n".join(lines)

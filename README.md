@@ -89,7 +89,7 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 | `supplements.json` | 低置信补充建议：两遍复核一致且查证通过、只差置信度；不进问题单、不写批注，报告单列一节 |
 | `polish/polish_status.json`、`polish_summary.json`、`polish/final.json` | 润色阶段状态、来源、改动段数与最终文本 |
 | `writeback/rewrites.json`、`tracked_stage.docx` | 写回计划（issue 修订 + 润色改动 `POL-*`）与中间稿 |
-| `<报告名>-校审修订.docx` | 最终 Word：接受修订=新文本，拒绝修订=严格还原源文本；所有问题均有批注。**批注只留两行**（`scripts/writeback/comment_format.py`）：`【等级】要点`（≤22字，加粗）+ `建议：动作`（≤24字），不写“详情见校审报告”。S7 批注提要（`scripts/writeback/comment_briefs.py` + `templates/prompts/s7_comment_brief.md`）优先：`--prepare` 出任务书、`--collect` 校验进 `writeback/comment_briefs.json`；缺失时确定性压缩兜底。不复述引文、不列位置/证据等级/复核过程，不暴露内部编号、检查包或段落号。乐平复测 32 条实测：平均 506.7 字 → **39.7 字**（-92%），最长 49 字，32 条均逐条锚定原文 |
+| `<报告名>-校审修订.docx` | 最终 Word：接受修订=新文本，拒绝修订=严格还原源文本；所有问题均有批注。**批注三行**（`scripts/writeback/comment_format.py`）：`【等级】要点`（≤22字，加粗）+ 问题描述（S7 提要 `detail`，≤150字）+ `建议：动作`（≤50字），不写“详情见校审报告”。S7 批注提要（`scripts/writeback/comment_briefs.py` + `templates/prompts/s7_comment_brief.md`）优先：`--prepare` 出任务书、`--collect` 校验进 `writeback/comment_briefs.json`；缺失时确定性压缩兜底（仍为两行）。不复述引文、不列位置/证据等级/复核过程，不暴露内部编号、检查包或段落号。乐平实测（两行时代）：平均 506.7 字 → **39.7 字**（-92%），最长 49 字；2026-12-23 用户反馈“问题描述过于简单”后扩为三行，见 §26 |
 | `writeback/verify_report.json` | 独立重开成品的检查（接受/拒绝视图、批注数含源文档原有批注、数字清单、表格内容与书签/公式/域计数等） |
 | `gate/gate_report.json` | 机器可读门禁（passed/checks/failures/summary） |
 | `校审报告.html`、`校审报告.md` | 同一 `issues.json` 驱动的仪表板与 Markdown 报告 |
@@ -738,6 +738,8 @@ python -X utf8 scripts/squad.py --run <out> wait --timeout 600             # 无
 
 ## 21. Word 批注精简为两行（2026-12-23 用户反馈，v2 再压缩）
 
+> 注：当日深夜用户再反馈「问题描述过于简单」，已扩为三行，见 §26；本节是两行时代的记录。
+
 - 用户先反馈原版批注太长（平均 506.7 字/条，最长 1533 字），v1 压到“标题 / 问题 / 建议 / 详情见校审报告”平均 160.6 字后，用户仍觉得累、不易抓要点 → v2 改为**两行**：
   - `【等级】要点`：≤22 字，写“哪里/什么不对”，带关键数值（首行加粗）；
   - `建议：动作`：≤24 字，写“怎么改/核实什么”；
@@ -824,3 +826,23 @@ python -X utf8 scripts/squad.py --run <out> wait --timeout 600             # 无
 - 重跑 `run.py`（参数同 §24，**必须带 `--semantic-collect`**）：中途漏带时 build_issues 把语义问题冲掉、issues 74→6，带上即恢复 74。终版 attach：`briefs_used 74 / briefs_fallback 0 / briefs_stale 0`；verify ok、comments 74、revisions 21；抽读 comments.xml 已是新提要（如「【重要】大溪渡误属进贤县｜建议：改为余干县，复核大溪渡、瑞洪区属」）。
 - 护栏：`attach_comments.py` 与 `run.py` 在 briefs_fallback>0 时打印 `[警告] S7 批注提要未生效`；SKILL.md 步骤 7 改成「交付前必做」并要求 `attach_report.briefs_fallback == 0`，同时写明 run.py 重跑收尾必须带 `--semantic-collect`。单测 161 项 OK。
 - 仍按设计只在 HTML 的：`supplements.json` 的低置信补充建议 9 条（不写批注）；S8 的 14 条保留发现里 5 条新开问题（I0070–I0074，进 74 条、有批注），另 9 条拆成 36 段 `open_supplements` 并入 12 条既有问题（I0016/I0021/I0022/I0035/I0036/I0038/I0042/I0043/I0046/I0047/I0048/I0053），只在 HTML 对应问题下，不进 Word 批注。
+
+
+## 26. 用户反馈「批注中的问题描述过于简单」→ 提要从两行扩成三行（2026-12-23 深夜）
+
+用户反馈：批注只有 22 字标题 + 24 字建议（如「【重要】大溪渡误归进贤县，实属余干县｜建议：改为在余干县大溪渡附近…」），作者不打开校审报告就看不懂哪里错、依据是什么。
+
+改动（`scripts/writeback/comment_format.py`、`scripts/writeback/comment_briefs.py`、`templates/prompts/s7_comment_brief.md`）：
+
+- 批注由两行扩为**三行**：`【等级】要点`（≤22 字，加粗）→ 问题描述 `detail`（新字段，**必填**，≤150 字，1～3 句写清「问题是什么 + 依据是什么」）→ `建议：动作`（≤50 字，原 24 字）。
+- `validate_brief`：`detail` 必填、≤`BRIEF_DETAIL_MAX`=150，和 title/advice 一样查换行与内部标识（P#/T#/I#/E1–E4/core/hydro）；`issue_comment` 有 detail 时输出三行（Word 里是三个段落），无提要的确定性兜底仍两行；`--collect` 把 detail 一并存进 `writeback/comment_briefs.json`，报告 `limits` 增 `detail`。
+- 任务书模板写明 detail 写法：保留关键数值和精度、写清和哪个数值/表/章节对不上、不照抄 quote 整句、不写栏目名、不写「详情见校审报告」、不编造新数值；示例改为三行。旧的两行提要（只有 title+advice）会被 `--collect` 拒收（缺 detail）；旧 run 里已存的 comment_briefs.json 仍可被 attach 读（无 detail 时渲染两行）。
+
+实测（进贤 74 条，run `_run/jinxian-20261223-v2`）：
+
+- `comment_briefs.py --prepare` 重出任务书（74 条）；拆 4 份（19/19/18/18）派 4 个 deepseek-v4-flash 子代理扩写，约 3 分钟交卷；合并自检 74/74、0 错。字数：title 10–22、detail 51–139（中位 80）、advice 19–49（中位 29）。旧两行提要备份在 `tasks/out/_s7_two_line/`。
+- `--collect` → issues 74 / briefs 74 / missing [] / errors []，limits `{title:22, detail:150, advice:50}`。
+- 重跑 `run.py`（同 §24 参数，**带 `--semantic-collect`**，日志 `_console_final6.log`）→ exit 0、门禁 PASS、issues 74；`attach_report`：briefs_used 74 / briefs_fallback 0 / briefs_stale 0；verify ok，comments 74，revisions 21。docx 内 74 条批注都是 3 段，平均 137.5 字、最长 216 字（旧两行约 40 字）；新 docx 23:32:40 写盘，532,893 字节。
+- 效果例：`【重要】大溪渡误归进贤县，实属余干县` / `信江「在进贤县大溪渡附近分为东西两支」，但大溪渡（大溪乡）隶属上饶市余干县；文中水面线复核写余干县信瑞联圩河段（大溪渡以下），瑞洪站也记为余干县瑞洪镇。` / `建议：改为「在余干县大溪渡附近」，并复核全章大溪渡、瑞洪的行政区属表述`。
+- 单测 **161 项 OK**（更新 `ConciseCommentsTests.test_s7_brief_takes_priority_and_is_validated`、`CommentBriefsTests.test_prepare_then_collect_and_attach_uses_briefs` 的三行断言，未增测试数）。
+- 仍按设计只在 HTML 的：低置信补充建议 9 条、`open_supplements` 36 段（同 §25）。
