@@ -1204,11 +1204,11 @@ class OpenDefaultTests(unittest.TestCase):
             self.assertTrue(self.cli.resolve_open_writeback(open_args(), open_on=True, interactive=True))
         finally:
             self.cli.ask = orig_ask
+        self.assertEqual(len(seen), 1)       # 写回批注不询问，只有开放审查这一问
         self.assertIn("下一步选档位", seen[0][0])
         self.assertIn("1 小时", self.cli.OPEN_TIER_ASK)
         self.assertIn("未经独立复核", self.cli.OPEN_TIER_ASK)
         self.assertTrue(seen[0][1])          # 开放审查：交互默认是
-        self.assertTrue(seen[1][1])          # 写回批注：交互默认是
 
 
 def startup_args(**kw):

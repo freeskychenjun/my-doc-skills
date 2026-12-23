@@ -35,11 +35,13 @@ python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两�
   --out _run/anhui-deep-rework --yes --mode deep --strong-articles yes `
   --golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json
 
-# 一份全新报告：交互确认（逐段润色默认开、强条询问默认否、开放审查默认开并选档，过了复核的发现默认写批注）；或加 --yes 用默认（开逐段润色、不强条、自动推荐包、开开放审查并写回；未指定 --open-tier 时用速审档）
-python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
+# 一份全新报告：先向用户确认 5 项（深度 --mode、逐段润色、强条、检查包、开放审查及档位），再带显式参数 + --yes（表示用户已确认）执行；
+# 写回批注默认开（--open-writeback no 可关）、--area 由 agent 按报告指定，这两项不询问；
+# 交互终端里脚本会逐项询问；非交互且无 --yes（且该运行目录未确认过）会打印待确认清单并 exit 2，不静默按默认值开跑
+python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode fast --polish yes --strong-articles no --packages core,hydro --open yes --open-tier fast --yes
 ```
 
-- 退出码 **0 = 全部门禁 PASS（或显式 N/A 后无可失败项）**；1 = 某步失败/门禁 FAIL。`--skip-gate`/`--no-writeback` 只用于调试，不能作为交付依据。
+- 退出码 **0 = 全部门禁 PASS（或显式 N/A 后无可失败项）**；1 = 某步失败/门禁 FAIL；2 = 启动选项未经确认（非交互未传 `--yes`，脚本只打印待确认清单，未执行流水线）。`--skip-gate`/`--no-writeback` 只用于调试，不能作为交付依据。
 - 日志 `<out>/run.log`、配置 `<out>/run_config.json`（含 `exit_code`）、门禁 `<out>/gate/gate_report.json`。**门禁 FAIL 不得交付**。`--skip-gate` 成功也返回 0，这是调试口子。
 - `--golden tests/golden/anhui` 自动登记已评审的产物豁免（`fulltext.md,numbers.json,det_citations.json,groupA1,groupA2,groupC,groupD`）并取默认深度快照；不要把 golden 传给全新的正式报告。
 
@@ -49,12 +51,12 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 |---|---|---|
 | `docx`（位置参数） | 必填 | 待审报告 `.docx`；只读 |
 | `--out` | `_run/<文档名>` | 运行目录；建议始终放 `_run/` 下 |
-| `--yes/-y` | false | 接受默认或显式选择，不交互确认 |
+| `--yes/-y` | false | 表示已获用户确认、接受显式选择/默认，不交互确认；非交互且未传 `--yes` 且运行目录未经确认时，脚本打印待确认清单并 exit 2（不静默按默认值开跑） |
 | `--polish {auto,no,yes}` | auto（即开） | 是否执行逐段润色阶段（见 §4.6）；2026-12-23 起默认开：交互时确认默认是，非交互 / `--yes` 取是，`--polish no` 才关闭 |
 | `--strong-articles {auto,no,yes}` | no | 是否生成 11 条强制条文对照任务书（需 hydro 包；只生成任务，不自动判）；交互时必问，默认否 |
 | `--packages` | 自动推荐 | `core` 必有；认 `core,hydro,reservoir`（水库包：文件名含水库/大坝，或正文“水库”≥15 次且不少于“排涝”的两倍时自动加），未知包报错 |
 | `--area` | `两湖` | 事实卡绑定的对象名，替换字段作用域里的 `{area}`；换报告须给（如 `--area 瓦埠湖`），否则 hydro 数值字段多数“未提及” |
-| `--mode {fast,deep}` | fast | fast=旧证据切片；deep=按二/三级标题切整章（≤400 段且≤120KB）并逐块生成 S4 任务书 |
+| `--mode {fast,deep}` | fast | fast=旧证据切片；deep=按二/三级标题切整章（≤400 段且≤120KB）并逐块生成 S4 任务书；交互启动时必问“是否用整章深度档” |
 | `--golden <dir>` | 无 | 回归测试才传；启用旧五项/产物回归/快照等 |
 | `--legacy-findings <json>` | 无 | 重放旧 42 条 findings（安徽验收必须带 `tests/golden/anhui/findings_golden.json`） |
 | `--allow <csv>` | 空 | 显式覆盖产物回归豁免，只可对已评审的预期差异使用 |
@@ -68,7 +70,11 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 
 ### 2.2 启动确认（方案 §4）
 
-开始时确认并写入 `run_config.json`/`run.log`：① 逐段润色？默认是（2026-12-23 起；交互可回 n 关闭）；② 强制性条文逐条对照？交互时必问，默认否（只加任务书，不自动判）；③ 检查包？默认 `core` + 按内容推荐 `hydro`/`reservoir`；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审），再追问是否把过了复核的发现写入 Word 批注，默认是。全部默认可用 `--yes` 接受（逐段润色开、强条否；没有交互选档，未指定 `--open-tier` 时用速审档）。
+**agent 侧硬性前置**：在运行 `run.py` 前，必须先把选项列给用户确认（见 `SKILL.md` 的「启动前必做」），得到答复后再带显式参数 + `--yes` 执行；不得因为有默认值或非交互环境就跳过确认。
+
+脚本在 TTY 交互启动时逐项询问并写入 `run_config.json`/`run.log`：0. 是否用整章深度档（`--mode deep`，默认按当前值）；① 逐段润色？默认是（2026-12-23 起；交互可回 n 关闭）；② 强制性条文逐条对照？必问，默认否（只加任务书，不自动判）；③ 检查包？默认 `core` + 按内容推荐 `hydro`/`reservoir`；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审）。过了复核的发现默认写入 Word 批注（不询问；`--open-writeback no` 可关）；`--area` 也不询问，由 agent 按报告内容自行指定（默认“两湖”仅适用安徽样例）。`--yes` 接受显式参数/默认（逐段润色开、强条否；没有交互选档，未指定 `--open-tier` 时用速审档）。
+
+**非交互护栏（2026-12-23 补）**：非 TTY、未传 `--yes`、且该运行目录没有 `confirmed=true` 的 `run_config.json` 时，`run.py` 不再静默按默认值开跑：打印待确认清单（含每项默认值/推荐值）并以退出码 2 退出，不执行流水线。确认后带显式参数 + `--yes` 重跑；已确认过的运行目录（`run_config.json` 已记录 `confirmed=true`）重跑时可省略 `--yes`。
 
 `--polish yes` 现在会真正执行本目录的 `polish_stage`（§4.6），不是只登记开关。若要让模型做语义级两遍改写，把对应片段/仲裁/查证结果放到 `<out>/polish/` 的约定位置后重跑 `run.py`；脚本本身不调用任何 LLM。
 
