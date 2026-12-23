@@ -102,10 +102,20 @@ def main():
     calc_summary = load(run / "calc" / "calc_summary.json", {})
     issues = load(run / "issues.json", [])
     stats = load(run / "issues_stats.json", {})
+    fact_review = load(run / "fact_review_result.json", {}) or {}
+    review_clear = fact_review.get("clearances") or []
+    review_ann = fact_review.get("annotations") or []
+    review_cleared_issues = sum(int(x.get("removed_count") or 0) for x in review_clear)
     semantic_report = load(run / "semantic_report.json", {}) or {}
     suggestions = load(run / "suggestions.json", []) or []
     supplements = load(run / "supplements.json", []) or []     # 低置信补充建议：不进问题单、不写批注
     sup_threshold = (supplements[0].get("min_confidence") if supplements else None)
+
+    # 2026-12-23 起置信度低于阈值的候选不做 S6 查证（近四次运行 446 条查证只拦下 1 条，46 条低置信候选也全部通过）。
+    # 这类补充建议的 s6.state 是 not_run，表里如实标“未查证”，不笼统写成“查证通过”。
+    def _sup_check(sp):
+        return {"ok": "已查证", "failed": "查证未通过"}.get((sp.get("s6") or {}).get("state"), "未查证")
+    sup_unverified = sum(1 for sp in supplements if _sup_check(sp) == "未查证")
     findings = load(run / "findings.json", None)
     if findings is None:
         findings = load(ext / "det_findings.json", [])
@@ -249,7 +259,7 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 <h3>问题来源与处置</h3>
 <div class="chips">{srcchips}</div>
 <div class="chips">{fixchips}</div>
-<p class="small">说明：旧 42 条为逐条回归（口令与判定保持一致，共 {len(results)} 条检查项、{iss_by_src.get("legacy42", 0)} 条原问题）；新能力在其上追加事实卡一致性问题 {iss_by_src.get("facts", 0)} 条、计算复核问题 {iss_by_src.get("calc", 0)} 条、深度语义(S4–S6)问题 {iss_by_src.get("semantic", 0)} 条（合计 {len(issues)} 条）。语义候选一律 fix=comment，不自动改字；未并入的候选/待复核建议见 <a href="suggestions.json">suggestions.json</a>（{len(suggestions)} 条）。另有置信度低于阈值但两遍复核一致、查证通过的 <a href="#supplements">低置信补充建议 {len(supplements)} 条</a>，只列不并、不写批注。</p>
+<p class="small">说明：旧 42 条为逐条回归（口令与判定保持一致，共 {len(results)} 条检查项、{iss_by_src.get("legacy42", 0)} 条原问题）；新能力在其上追加事实卡一致性问题 {iss_by_src.get("facts", 0)} 条、计算复核问题 {iss_by_src.get("calc", 0)} 条、深度语义(S4–S6)问题 {iss_by_src.get("semantic", 0)} 条（合计 {len(issues)} 条）。语义候选一律 fix=comment，不自动改字；未并入的候选/待复核建议见 <a href="suggestions.json">suggestions.json</a>（{len(suggestions)} 条）。另有置信度低于阈值但两遍复核一致的 <a href="#supplements">低置信补充建议 {len(supplements)} 条</a>，只列不并、不写批注{f'（其中 {sup_unverified} 条未做 S6 查证，表里已标）' if sup_unverified else ''}。</p>
 <p class="small">源文档：<code>{esc(docx_path)}</code>；{n_para} 段 / {n_tab} 表；报告生成时间 {esc(generated)}。</p>
 </section>"""
 
@@ -288,6 +298,34 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
             f'<ul class="tight">{cl}</ul><div class="small">{esc(c.get("summary", ""))}</div></div>'
         )
     conflict_note = "".join(conflict_html) if conflict_html else '<p class="small">未发现事实冲突。</p>'
+    review_cards = []
+    for d in review_clear + review_ann:
+        is_clear = d.get("action") == "clear"
+        label = "已撤单 · 转口径说明" if is_clear else "保留批注 · 附复核意见"
+        removes = (f"撤下 {d.get('removed_count', 0)} 条问题" if is_clear else "问题单保留")
+        review_cards.append(
+            f'<div class="finding-card"><div class="head"><b>{esc(d.get("key"))}</b>'
+            + chip(label, "ok" if is_clear else "warn")
+            + chip(removes, "muted")
+            + '</div>'
+            + f'<div><b>复核判断：</b>{esc(d.get("judgement") or "")}。{esc(d.get("rationale") or "")}</div>'
+            + f'<div class="small">证据位置：{esc("、".join(d.get("evidence_locs") or []))}'
+            + (f'；任务 {esc(d.get("task_id"))}' if d.get("task_id") else "")
+            + '</div>'
+            + (f'<div class="small">原冲突：{esc(d.get("summary") or "")}</div>' if d.get("summary") else "")
+            + '</div>'
+        )
+    review_html = ""
+    if review_cards:
+        review_html = (
+            f'<h3>S4 事实卡复核口径说明（撤单 {len(review_clear)} 个冲突 / {review_cleared_issues} 条问题；'
+            f'仍批注 {len(review_ann)} 个）</h3>'
+            '<p class="small">以下是 S4-facts 对冲突的逐项复核结论。判为「口径不同 / 不成立」的冲突已从问题单与 Word 批注中撤下，'
+            '改为本节的说明性口径；判为「同口径不同值 / 证据不足」的仍在问题单与批注中，并附复核依据。'
+            '复核意见是模型判断，不自动改字。</p>'
+            + "".join(review_cards)
+            + '<p class="small">机器可读：<a href="fact_review_result.json">fact_review_result.json</a>。</p>'
+        )
     _hyd_cards = [f for f in facts if f.get("layer") in ("规模参数", "投资", "建设内容")]
     _res_cards = [f for f in facts if f.get("layer") == "水库特征参数"]
     _miss_h = [f for f in _hyd_cards if f.get("status") == "no_mention"]
@@ -310,6 +348,7 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 <div class="table-wrap">{facts_table}</div>
 <h3>冲突卡片明细（{len(conflicts)} 张）</h3>
 {conflict_note}
+{review_html}
 <p class="small">机器可读：<a href="facts.json">facts.json</a>（副本）、<a href="facts/facts.json">facts/facts.json</a>、<a href="facts/fact_conflicts.json">facts/fact_conflicts.json</a>、<a href="facts/facts.md">facts/facts.md</a>。</p>
 </section>"""
 
@@ -438,23 +477,29 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 <p class="small">全部 {len(issues)} 条的 “quote” 已在门禁中逐条核对可在文档中命中（正文 / 表格 / 文本框）；点击每行 “问题与建议” 可展开。</p>
 </section>"""
 
-    # ---- section 4b: 低置信补充建议（只差置信度：去重、两遍复核、查证都过了）----
+    # ---- section 4b: 低置信补充建议（只差置信度：去重、两遍复核都过了；查证与否逐条标）----
     sup_rows = [
         f'<tr><td><b>{esc(sp.get("id"))}</b></td><td>{esc(sp.get("sev"))}</td><td>{esc(sp.get("evi"))}</td>'
         f'<td>{float(sp.get("confidence") or 0):.2f}</td><td>{esc("、".join(sp.get("loc", []) or []))}</td>'
+        f'<td>{esc(_sup_check(sp))}</td>'
         f'<td><div class="issue-quote">{esc(sp.get("quote"))}</div><div class="issue-detail"><b>问题：</b>{esc(sp.get("detail"))}<br><b>建议：</b>{esc(sp.get("suggest"))}</div></td>'
         f"</tr>"
         for sp in supplements
     ]
+    sup_lead = (f"置信度低于本次阈值（{esc(sup_threshold)}），但去重、S5 两遍复核一致（或经仲裁）的候选。"
+                + (f"其中 {sup_unverified} 条<b>未做 S6 查证</b>：置信度这么低的候选不值得再花查证的功夫"
+                   f"（近四次运行 446 条查证只拦下 1 条，46 条低置信候选也全部通过），只凭两遍复核列出，请按“未查证”看待。"
+                   if sup_unverified else "S6 查证也都通过。")
+                + "<b>只列在这里：不进问题单、不写批注。</b>要把它们并入主清单，用更低的 <code>--semantic-min-confidence</code> 重跑。")
     sup_html = f"""
 <section id="supplements">
 <h2>四·补、低置信补充建议（{len(supplements)} 条）</h2>
-<p class="lead">置信度低于本次阈值（{esc(sup_threshold)}），但去重、S5 两遍复核一致（或经仲裁）、S6 查证都通过的候选。<b>只列在这里：不进问题单、不写批注。</b>要把它们并入主清单，用更低的 <code>--semantic-min-confidence</code> 重跑。</p>
-{('<div class="table-wrap"><table><thead><tr><th>ID</th><th>严重度</th><th>证据</th><th>置信度</th><th>定位</th><th>原文 / 问题与建议</th></tr></thead><tbody>' + ''.join(sup_rows) + '</tbody></table></div>') if supplements else '<p class="small">没有补充建议。</p>'}
+<p class="lead">{sup_lead}</p>
+{('<div class="table-wrap"><table><thead><tr><th>ID</th><th>严重度</th><th>证据</th><th>置信度</th><th>定位</th><th>查证</th><th>原文 / 问题与建议</th></tr></thead><tbody>' + ''.join(sup_rows) + '</tbody></table></div>') if supplements else '<p class="small">没有补充建议。</p>'}
 <p class="small">机器可读：<a href="supplements.json">supplements.json</a>。</p>
 </section>"""
 
-    # ---- section 7b: 开放审查（S8）——模型自主追线、脚本把关；默认只进报告，不写回 docx ----
+    # ---- section 7b: 开放审查（S8）——模型自主追线、脚本把关；过了复核和定论的发现默认入单写批注 ----
     _os = load(run / "open" / "summary.json", {}) or {}
     _of = load(run / "open" / "findings.json", []) or []
     OUTCOME_LABEL = {"finding": "有发现", "none": "查无实据", "abandoned": "放弃（被原文反驳）",
@@ -846,7 +891,7 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
         ("calc_propositions.json", "回收后的计算命题（来自 tasks/out 的 S4-calc*.json）"),
         ("supplements.json", "低置信补充建议（不进问题单、不写批注）"),
         ("open/summary.json", "开放审查（S8）汇总：调查线统计、发现三态、与一期重复率、章节覆盖"),
-        ("open/findings.json", "开放审查发现（两根轴定级；默认只进报告）"),
+        ("open/findings.json", "开放审查发现（两根轴定级；过了复核和定论的默认入单写批注）"),
         ("open/dispositions.json", "开放审查定论（直接改 / 需补充 / 需核实 / 并入同一问题 / 认定不成立；脚本核对记录）"),
         ("open/trace.jsonl", "调查线轨迹（每次工具调用一行）"),
         ("findings.json", "旧 42 条逐条结论"),
@@ -967,6 +1012,15 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
             md.append(f"- **{c.get('key')}**（{FACT_STATUS.get(c.get('status'), (c.get('status'), ''))[0]}）：{c.get('summary', '')}")
     else:
         md.append("未发现事实冲突。")
+    if review_clear or review_ann:
+        md.append(f"\n### S4 事实卡复核口径说明（撤单 {len(review_clear)} 个冲突 / {review_cleared_issues} 条问题；仍批注 {len(review_ann)} 个）\n")
+        md.append("模型判为「口径不同 / 不成立」的冲突已从问题单与 Word 批注撤下，改为本节说明；"
+                  "判为「同口径不同值 / 证据不足」的仍保留批注并附依据。复核结论是模型判断，不自动改字。\n")
+        for d in review_clear + review_ann:
+            act = "已撤单" if d.get("action") == "clear" else "保留批注"
+            md.append(f"- **{d.get('key')}**（{act}；{d.get('judgement') or ''}）：{d.get('rationale') or ''}"
+                      f"（依据：{'、'.join(d.get('evidence_locs') or [])}）")
+        md.append("")
     md.append("\n## 三、计算复核\n")
     md.append(f"共 {len(calc)} 条：通过 {calc_cnt.get('pass', 0)}，不通过 {calc_cnt.get('fail', 0)}，跳过 {calc_cnt.get('skip', 0)}；公式库：{'、'.join(calc_rules)}。\n")
     md.append("| ID | 规则 | 状态 | 定位 | 复算值 | 文中值 | 容差 | 算式/说明 |\n|---|---|---|---|---|---|---|---|")
@@ -991,7 +1045,7 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
     md.append(f"完整 {len(issues)} 条的可筛选表格见 `校审报告.html`；下面按来源逐条列出（ID｜严重度｜证据｜要求｜定位｜处置｜原文｜问题）。\n")
     # 按来源逐条列出：瓦埠湖实测时这里只列事实卡/计算两段，旧 42 条直出的 7 条与深度语义 131 条在 MD 里全缺，
     # 还打印“本次无旧 42 条问题”，与 issues.json 自相矛盾。
-    _src_order = [("semantic", "深度语义（S4–S6）"), ("open", "开放审查（S8，仅 --open-writeback yes 时入单）"),
+    _src_order = [("semantic", "深度语义（S4–S6）"), ("open", "开放审查（S8，默认入单；过了复核和定论的发现）"),
                   ("facts", "事实卡一致性"), ("calc", "计算复核"), ("legacy42", "旧 42 条直出问题")]
     _listed = False
     for skey, stitle in _src_order:
@@ -1014,13 +1068,15 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
             ]) + " |")
     if supplements:
         md.append(f"\n### 低置信补充建议（{len(supplements)} 条，未进问题单、未写批注）\n")
-        md.append(f"置信度低于阈值 {sup_threshold}，但去重、S5 两遍复核一致（或经仲裁）、S6 查证均通过；"
-                  "并入主清单需降低 `--semantic-min-confidence` 重跑。\n")
-        md.append("| ID | 严重度 | 证据 | 置信度 | 定位 | 原文 | 问题 | 建议 |\n|---|---|---|---|---|---|---|---|")
+        md.append(f"置信度低于阈值 {sup_threshold}，但去重、S5 两遍复核一致（或经仲裁）。"
+                  + (f"其中 {sup_unverified} 条未做 S6 查证（置信度低的候选不再花查证的功夫），请按“未查证”看待。"
+                     if sup_unverified else "S6 查证均通过。")
+                  + "并入主清单需降低 `--semantic-min-confidence` 重跑。\n")
+        md.append("| ID | 严重度 | 证据 | 置信度 | 定位 | 查证 | 原文 | 问题 | 建议 |\n|---|---|---|---|---|---|---|---|---|")
         for sp in supplements:
             md.append("| " + " | ".join([
                 str(sp.get("id")), str(sp.get("sev")), str(sp.get("evi")), f"{float(sp.get('confidence') or 0):.2f}",
-                "、".join(sp.get("loc", []) or []),
+                "、".join(sp.get("loc", []) or []), _sup_check(sp),
                 str(sp.get("quote", "")).replace("|", "\\|").replace("\n", " "),
                 str(sp.get("detail", "")).replace("|", "\\|").replace("\n", " "),
                 str(sp.get("suggest", "")).replace("|", "\\|").replace("\n", " "),

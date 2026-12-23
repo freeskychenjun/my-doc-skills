@@ -29,7 +29,11 @@ W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 
 
 def paragraph_text(p):
-    texts = [t.text or '' for t in p.findall(f'.//{W}t')]
+    # 上下标格式换算（vertAlign → Unicode 上/下标字符），与 extract/lib_docx 同口径
+    import sys as _sys
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'extract'))
+    from lib_docx import wt_text
+    texts = [wt_text(t) for t in p.findall(f'.//{W}t')]
     return ''.join(texts)
 
 

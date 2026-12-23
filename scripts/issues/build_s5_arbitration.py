@@ -17,26 +17,83 @@ from pathlib import Path
 
 def load(p, default=None):
     try:
-        return json.loads(Path(p).read_text(encoding='utf-8'))
+        return json.loads(Path(p).read_text(encoding='utf-8-sig'))
     except Exception:
         return default
 
 
-def build(run: Path):
-    out_dir = run / 'tasks' / 'out'
-    votes = defaultdict(list)   # key -> [(voter, decision, reason, new_sev)]
-    for p in sorted(out_dir.glob('S5-*.json')):
+def _paths(run: Path, files=None) -> list:
+    if not files:
+        return sorted((run / 'tasks' / 'out').glob('S5-*.json'))
+    return [Path(f) if Path(f).is_absolute() else run / f for f in files]
+
+
+def read_votes(run: Path, files=None) -> dict:
+    """key -> [{'voter', 'decision', 'reason', 'new_sev'}]，只收 passes 里的票。files 给了只读这些产出。"""
+    votes = defaultdict(list)
+    for p in _paths(run, files):
         if 'arbitration' in p.stem.lower():
             continue
         data = load(p, {}) or {}
-        passes = data.get('passes') or {}
-        for pname, lst in passes.items():
+        for pname, lst in (data.get('passes') or {}).items():
             for e in lst or []:
                 k = e.get('candidate_key')
                 if not k:
                     continue
                 votes[k].append({'voter': f'{p.name}:{pname}', 'decision': str(e.get('decision') or '').lower(),
                                  'reason': str(e.get('reason') or ''), 'new_sev': e.get('new_sev')})
+    return votes
+
+
+def read_packets(run: Path) -> dict:
+    packets = {}
+    for p in sorted((run / 'tasks' / 's5_packets').glob('batch*.json')):
+        for c in (load(p, {}) or {}).get('candidates', []):
+            packets[c.get('candidate_key')] = c
+    return packets
+
+
+def read_arbitrated(run: Path, files=None) -> set:
+    """已经有仲裁结论的 candidate_key（分片 S5-arb-bNN.json 或合成的 S5-arbitration.json 都算）。"""
+    done = set()
+    for p in _paths(run, files):
+        data = load(p, {}) or {}
+        if not isinstance(data, dict):
+            continue
+        for k in ("arbitration", "arbitrated", "final"):
+            for e in (data.get(k) or []) if isinstance(data.get(k), list) else []:
+                if isinstance(e, dict) and e.get('candidate_key') and str(e.get('decision') or '').lower() in ('keep', 'downgrade', 'drop'):
+                    done.add(e['candidate_key'])
+    return done
+
+
+def conflicts(run: Path, files=None, arbitrated=None) -> list:
+    """两遍都投了票、结论不一样、还没有仲裁结论的候选（带两遍意见和候选证据）。
+    派单板流水用（2026-12-23）：某一批两遍交齐就能出仲裁片，不必等全部 S5 交齐。
+    files 给了只读这些产出——没交卷的 worker 还在整体重写输出文件，读它会读到半截票。"""
+    votes = read_votes(run, files)
+    packets = read_packets(run)
+    done = read_arbitrated(run) if arbitrated is None else set(arbitrated)
+    out = []
+    for k, vs in votes.items():
+        if len(vs) < 2 or k in done:
+            continue
+        if len({v['decision'] for v in vs}) == 1:
+            continue
+        c = packets.get(k, {})
+        out.append({
+            'candidate_key': k, 'loc': c.get('loc'), 'quote': c.get('quote'),
+            'detail': c.get('detail'), 'suggest': c.get('suggest'),
+            'sev': c.get('sev'), 'confidence': c.get('confidence'),
+            'evidence': c.get('evidence') or {},
+            'votes': vs,
+        })
+    return out
+
+
+def build(run: Path):
+    out_dir = run / 'tasks' / 'out'
+    votes = read_votes(run)   # key -> [(voter, decision, reason, new_sev)]
     packets = {}
     pdir = run / 'tasks' / 's5_packets'
     for p in sorted(pdir.glob('batch*.json')):

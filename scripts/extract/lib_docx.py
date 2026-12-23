@@ -49,6 +49,75 @@ def iter_block_items(parent):
             yield ("table", Table(child, parent))
 
 
+# ------------------------------------------------------------
+# 0. 上下标格式归一：Word 里用 run 级 vertAlign 排的 m³ 在纯文本里只是 m3，
+#    抽取时换算成 Unicode 上/下标字符。否则读者看到的是 “7110m3/s”，会把
+#    “格式上标”误判成“漏上标”（2026-12-23 乐平实测：P0425 的 3 是上标格式，
+#    开放审查却报了“漏立方米上标”）。写回/终检用同一套换算（见 scripts/
+#    writeback/{verify_revisions,postapply_check,apply_track_changes}.py）。
+# ------------------------------------------------------------
+_SUP_TRANS = str.maketrans("0123456789+-=()n", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ")
+_SUB_TRANS = str.maketrans("0123456789+-=()", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎")
+_VERT_VALUES = ("superscript", "subscript")
+
+
+def fmt_vert_text(text: str, vert: str | None) -> str:
+    """把 vertAlign=superscript/subscript 的文本换算成 Unicode 上/下标字符。"""
+    if not text or vert not in _VERT_VALUES:
+        return text or ""
+    return text.translate(_SUP_TRANS if vert == "superscript" else _SUB_TRANS)
+
+
+def run_vert_align(r_el) -> str | None:
+    """w:r 元素的 vertAlign（superscript/subscript/None）。"""
+    rpr = r_el.find(qn("w:rPr"))
+    if rpr is None:
+        return None
+    va = rpr.find(qn("w:vertAlign"))
+    return va.get(qn("w:val")) if va is not None else None
+
+
+def vert_align_of_node(node) -> str | None:
+    """从 w:t / w:delText 节点往上找所属 w:r 的 vertAlign。"""
+    cur = node.getparent()
+    while cur is not None:
+        if cur.tag == qn("w:r"):
+            return run_vert_align(cur)
+        cur = cur.getparent()
+    return None
+
+
+def wt_text(node) -> str:
+    """w:t / w:delText 节点的文本，按所属 run 的上/下标格式换算。"""
+    return fmt_vert_text(node.text or "", vert_align_of_node(node))
+
+
+def _elem_text_vert(el) -> str:
+    """w:r 或 w:hyperlink 的文本：与 python-docx 的 CT_R.text 同口径，另做上下标换算。"""
+    if el.tag == qn("w:r"):
+        try:
+            txt = el.text or ""
+        except Exception:
+            txt = "".join(t.text or "" for t in el.findall(qn("w:t")))
+        return fmt_vert_text(txt, run_vert_align(el))
+    parts = [_elem_text_vert(r) for r in el.findall(qn("w:r"))]
+    if parts:
+        return "".join(parts)
+    try:
+        return el.text or ""
+    except Exception:
+        return ""
+
+
+def elem_para_text(p_el) -> str:
+    """顶层段落元素文本：只有直接子 w:r / w:hyperlink（不含文本框），与 Paragraph.text 同口径。"""
+    out = []
+    for ch in p_el:
+        if ch.tag in (qn("w:r"), qn("w:hyperlink")):
+            out.append(_elem_text_vert(ch))
+    return "".join(out)
+
+
 def para_text(p: Paragraph) -> str:
     """段落自身文本（不含文本框/形状等嵌套 w:txbxContent 里的文字）。
 
@@ -56,11 +125,15 @@ def para_text(p: Paragraph) -> str:
     \\t/\\n，但不会进入 w:txbxContent。旧实现用 ``p._p.iter(qn("w:t"))`` 回退，
     会把锚定在该段的文本框文字也拼进来（导致“空段”带文字、编号漂移）。
     新 skill 直接返回 Paragraph.text：文本为空就是空段（kind=empty）。
+    另做上下标格式换算（vertAlign → Unicode 上/下标字符）。
     """
     try:
-        return p.text
+        return elem_para_text(p._p)
     except Exception:
-        return ""
+        try:
+            return p.text
+        except Exception:
+            return ""
 
 
 def para_text_accept(p: Paragraph) -> str:
@@ -90,7 +163,7 @@ def para_text_accept(p: Paragraph) -> str:
         if skip:
             continue
         if tag == w_t:
-            parts.append(node.text or "")
+            parts.append(wt_text(node))
         elif tag in (w_tab, w_ptab):
             parts.append("\t")
         elif tag in (w_br, w_cr):
@@ -111,12 +184,12 @@ def para_style(p: Paragraph) -> str:
 # 2. 表格网格重建（处理合并单元格）
 # ============================================================
 def _tc_text(tc) -> str:
-    """从 w:tc 元素提取文本，段落以换行连接。"""
+    """从 w:tc 元素提取文本，段落以换行连接（上下标格式换算同段落）。"""
     paras = []
     for p in tc.iter(qn("w:p")):
         runs = []
         for t in p.iter(qn("w:t")):
-            runs.append(t.text or "")
+            runs.append(wt_text(t))
         paras.append("".join(runs))
     return "\n".join(s for s in paras if s != "")
 
@@ -354,7 +427,8 @@ def to_arabic(roman: str) -> int:
 
 
 __all__ = [
-    "iter_block_items", "para_text", "para_style",
+    "iter_block_items", "para_text", "fmt_vert_text", "run_vert_align",
+    "vert_align_of_node", "wt_text", "elem_para_text", "para_style",
     "grid_from_table", "ensure_docx",
     "norm_code", "norm_name", "is_roman", "to_arabic",
     "STD_CODE_RE", "LAW_CODE_RE", "GUIBOOK_RE",

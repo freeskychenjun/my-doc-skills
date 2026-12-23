@@ -68,20 +68,9 @@ def scan_formatted(docx_path):
             if val == 'subscript':
                 subs = True
             elif val == 'superscript' and txt:
-                if all(c in '0123456789' for c in txt):
-                    m = re.search(r'(\d[\d.,]*)(km|hm|m)$', acc)
-                    m2 = re.search(r'([\d.,]+)×10$', acc)
-                    if m:
-                        for d in txt:
-                            reverts.append(('%s%s%s' % (m.group(1), m.group(2), SUPDIGITS[int(d)]),
-                                            '%s%s%s' % (m.group(1), m.group(2), d)))
-                    elif m2:
-                        for d in txt:
-                            reverts.append(('%s×10%s' % (m2.group(1), SUPDIGITS[int(d)]),
-                                            '%s×10%s' % (m2.group(1), d)))
-                    else:
-                        formula_sup = True
-                else:
+                # 抽取层已把格式上标换算成 Unicode 上标字符（m3→m³），单位上标不再需要
+                # “还原成普通数字”；只有非数字上标（公式幂次等）继续按公式段保护。
+                if not all(c in '0123456789' for c in txt):
                     formula_sup = True
             acc += txt
         if subs or formula_sup:

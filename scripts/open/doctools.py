@@ -6,16 +6,22 @@
   map      [--chapter 关键词]                 章节树（段落范围、表、一期问题数）、事实卡、文档范围
   search   词1 [词2 …] [--regex] [--chapter K] [--max N]   全文检索，覆盖表格，返回段落号/表号
   read     P0120 [P0140] [--max N]            按段落号区间读原文，区间内夹的表一并带出
-  table    T012 [--rows N]                    读表格网格
+  table    T012 [--rows N] [--from N]        读表格网格；也可以给表号，如 table 5.5.1（正文写“见表 5.5.1”时用）
   calc     --formula F --inputs JSON [--stated X] [--unit U]   调公式库复算，不依赖模型算术
   evidence --loc P0123 [P0124 …] | --chapter K  一期的确定性证据（问题单/事实卡/计算复核/数值单位）
+  refs     词1 [词2 …] [--max N]        在标准、法规清单里按编号或名称找（只有编号与名称，没有条文全文）
   stop     --outcome finding|none|abandoned|unfinished --reason 文本   登记停止
 
 每次调用向 <out>/open/trace.jsonl 追加一行。--line 指定线号，步数按线累计；子线（L03.1）占用父线（L03）的预算，
 子线深度不超过 1。超过预算的调用不执行，只返回 budget_exhausted；速审档的线过了 open/deadline.json
 记的截止时刻也不执行，返回 time_up（到点收工）。
 
+S4/S5/S6 的 worker 也用它查原文（2026-12-23）：--line 填自己的任务 id（如 S4-deep-G01），只记轨迹、不占预算、
+不受截止时刻约束。进贤实测 25 个章节任务里 45% 的轮次是 worker 手写 python 解析 extract/doc.json 来查段落和表格，
+每次都要先摸清文件结构；任务书里给一条现成命令，这些轮次就省掉了。
+
 用法：python -X utf8 scripts/open/doctools.py --run <out> --line L01 search "汛限水位"
+      python -X utf8 scripts/open/doctools.py --run <out> --line S6-verify-b01 --compact read P0120 P0124
 """
 from __future__ import annotations
 
@@ -29,11 +35,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-for _p in ("scripts/evidence", "scripts/calc"):
+for _p in ("scripts", "scripts/evidence", "scripts/calc"):
     if str(ROOT / _p) not in sys.path:
         sys.path.insert(0, str(ROOT / _p))
 
 import formula_lib  # noqa: E402
+from doc_text import table_caption  # noqa: E402
 
 DEFAULT_BUDGET = {"max_steps": 25, "subline_depth": 1, "concurrency": 4, "dispose_steps": 25}
 STOP_OUTCOMES = ("finding", "none", "abandoned", "unfinished")
@@ -62,6 +69,11 @@ class Run:
         self.meta = load(self.run / "extract" / "meta.json", {}) or {}
         self.paras = self.doc.get("paragraphs", []) or []
         self.tables = self.doc.get("tables", []) or []
+        # 表题写在表格首行时抽取会挂错题名（doc_text.table_caption）：任务书、table 命令、按表号找表都以首行为准
+        for t in self.tables:
+            cap, num = table_caption(t)
+            if num and num != str(t.get("caption_num") or ""):
+                t["caption"], t["caption_num"] = cap, num
         self.by_pid = {p["pid"]: p for p in self.paras}
         self.by_tid = {t["tid"]: t for t in self.tables}
         self.table_before = {}
@@ -206,24 +218,7 @@ class Run:
         return units
 
     def block_text(self, pids):
-        """把一块段落连同区间里夹的表渲染成任务书里的全文：每段前带段落号，表格给表号和网格（行数、单元长度有上限，
-        超出的提示用 table 续读）。读者不必再一步步 read，步数都留给到别处核对。"""
-        out, keep = [], set(pids)
-        for p in self.paras:
-            if p["pid"] not in keep:
-                continue
-            if (p.get("text") or "").strip():
-                t = p["text"]
-                out.append(f"[{p['pid']}] {t[:1500]}" + ("…（本段较长，read 该段看全文）" if len(t) > 1500 else ""))
-            for tid in self.table_before.get(p["pid"], []):
-                tb = self.by_tid.get(tid) or {}
-                g = _grid(tb, 30, 80)
-                cap = " ".join(x for x in (g.get("num"), g.get("caption")) if x)
-                out.append(f"  [{tid} {cap}]（共 {g.get('nrows')} 行）")
-                out += ["  | " + " | ".join(row) + " |" for row in g["grid"]]
-                if g.get("truncated_rows"):
-                    out.append(f"  （只列出前 30 行，其余用 table {tid} --from 30 续读）")
-        return "\n".join(out)
+        return render_block(self, pids)
 
     # ---- 表格文本 ----
     @staticmethod
@@ -283,6 +278,21 @@ def budget_of(run: Path):
     return b
 
 
+def tool_base(run: Path, line: str = "", compact: bool = True) -> str:
+    """任务书里让 worker 照抄的那条查证命令（到子命令之前为止）。运行目录带引号——项目路径里有空格
+    （D:\\Claude Code\\…），裸写进命令行就报错、白耗轮次（溪山、瓦埠湖速审实测有读者 25 步里作废 6 步）。
+    `line` 给 S4/S5/S6 的任务 id 时只记轨迹、不占预算。"""
+    run = Path(run).resolve()
+    try:
+        shown = '"' + run.relative_to(ROOT).as_posix() + '"'
+    except ValueError:
+        shown = f'"{run}"'
+    base = f"python -X utf8 scripts/open/doctools.py --run {shown}"
+    if line:
+        base += f" --line {line}"
+    return base + (" --compact" if compact else "")
+
+
 def deadline_of(run: Path, line):
     """这条线的截止时刻（速审档发线时写进 open/deadline.json）；子线沿用父线的。没有返回 None。"""
     d = load(Path(run) / "open" / "deadline.json", {}) or {}
@@ -292,8 +302,9 @@ def deadline_of(run: Path, line):
 
 def guard(run: Path, line):
     """线号与预算检查：通过返回 None，否则返回要直接输出的错误对象。
-    步数用尽、或者过了截止时刻（open/deadline.json），工具都不再执行，只提示把已有结果写盘。"""
-    if not line:
+    步数用尽、或者过了截止时刻（open/deadline.json），工具都不再执行，只提示把已有结果写盘。
+    S4/S5/S6 worker 的任务 id（S4-deep-G01、S6-verify-b02 …）不是调查线：不查截止时刻、不占预算。"""
+    if (not line or str(line).upper().startswith(("S4", "S5", "S6"))):
         return None
     if not re.match(r"^(L\d+(?:\.\d+)*|PLAN\d*|DISP\d+)$", str(line)):
         return None                     # 复核包等非调查线：记轨迹，但不占预算
@@ -432,6 +443,42 @@ def _grid(t, max_rows, cell_max):
             "nrows": t.get("nrows", len(grid)), "grid": rows, **({"truncated_rows": True} if len(grid) > max_rows else {})}
 
 
+def render_block(R: Run, pids, table_rows=30, cell_max=80, max_chars=0, tables="grid"):
+    """把一块段落连同区间里夹的表渲染成任务书里的全文：每段前带段落号，表格给表号和网格（行数、格宽有上限，
+    超出的提示用 table 续读）。读的人不必再一步步 read，也不必自己解析文档模型。
+
+    tables="grid" 带网格；"hint" 只列 表号与表题。max_chars>0 而带网格的结果超长时，自动改成只列表题重渲一次——
+    表多表长的章，带网格会把任务书撑到几十 KB。"""
+    def one(with_grid):
+        out, keep = [], set(pids)
+        for p in R.paras:
+            if p["pid"] not in keep:
+                continue
+            if (p.get("text") or "").strip():
+                t = p["text"]
+                out.append(f"[{p['pid']}] {t[:1500]}" + ("…（本段较长，read 该段看全文）" if len(t) > 1500 else ""))
+            for tid in R.table_before.get(p["pid"], []):
+                tb = R.by_tid.get(tid) or {}
+                g = _grid(tb, table_rows, cell_max)
+                cap, num = g.get("caption") or "", g.get("num") or ""
+                if num and not re.match(r"\s*(?:附表|表)\s*" + re.escape(num), cap):   # 题名里已带表号的不重复写
+                    cap = f"{num} {cap}".strip()
+                out.append(f"  [{tid} {cap}]（共 {g.get('nrows')} 行）")
+                if with_grid:
+                    out += ["  | " + " | ".join(row) + " |" for row in g["grid"]]
+                    if g.get("truncated_rows"):
+                        out.append(f"  （只列出前 {table_rows} 行，其余用 table {tid} --from {table_rows} 续读）")
+                elif len(g["grid"]) and g.get("truncated_rows"):
+                    out.append(f"  （用 table {tid} 读）")
+        return "\n".join(out)
+    if tables == "hint":
+        return one(False)
+    text = one(True)
+    if max_chars and len(text) > max_chars:
+        text = one(False)
+    return text
+
+
 def tool_table(R: Run, tid, max_rows=60, row_from=0):
     """读表格网格的一段行。--from 起始行（从 0 数）：瓦埠湖定论时要看 112 行台账的第 55 行，整表重打很费步数。"""
     t = R.by_tid.get(tid)
@@ -445,6 +492,51 @@ def tool_table(R: Run, tid, max_rows=60, row_from=0):
             "rows": f"{row_from}–{row_from + len(part) - 1}" if part else "",
             **({"more_from": row_from + max_rows} if row_from + max_rows < len(grid) else {}),
             "grid": [[(str(c)[:200] if c not in (None, "") else "") for c in row] for row in part]}
+
+
+def _norm_code(s):
+    return re.sub(r"[\s—–\-_·.]", "", str(s or "")).upper()
+
+
+def tool_refs(terms, max_hits=20):
+    """在标准、法规清单里按关键词找（编号或名称里包含每个词）。清单只有编号与名称、没有条文全文（见 references/）。
+    S6 查证要核对候选里写的标准编号和名称对不对得上：以前要通读 15 万字的两个 Markdown，现在一条命令。"""
+    idx = load(ROOT / "references" / "references_index.json", {}) or {}
+    out = []
+    for kind, key in (("standard", "standards"), ("law", "laws")):
+        for r in idx.get(key) or []:
+            name = str(r.get("norm_name") or r.get("名称") or "")
+            code = str(r.get("norm_code") or r.get("编号") or "")
+            hay = (code + " " + name).lower()
+            hay_nc = _norm_code(code)
+            ok = True
+            for t in terms:
+                t = str(t)
+                if t.lower() in hay or (_norm_code(t) and _norm_code(t) in hay_nc):
+                    continue
+                ok = False
+                break
+            if ok:
+                out.append({"kind": kind, "code": code, "name": name, "date": str(r.get("实施日期") or ""),
+                            **({"note": str(r.get("备注") or "")[:120]} if r.get("备注") else {})})
+    out.sort(key=lambda x: (x["kind"], x["code"]))
+    return {"terms": terms, "n": len(out), "hits": out[:max_hits], "truncated": len(out) > max_hits,
+            "note": "清单只有编号与名称、没有条文全文：核对的是编号与名称是否存在且彼此对应；条款的具体内容这里查不到。"}
+
+
+CAPTION_NUM_RE = re.compile(r"^\d+(?:\.\d+)+$")
+
+
+def tool_table_by_num(R: Run, num, max_rows=60, row_from=0):
+    """按表号找表：正文写“见表 5.5.1”时不必先去 doc.json 里翻。同一张表跨页拆成几个表体时表号相同，全部返回；
+    表号只对得上前缀时，唯一的那张才认——拿不准就报错，不猜。"""
+    num = str(num).strip()
+    tids = sorted(t["tid"] for t in R.tables if str(t.get("caption_num") or "").strip() == num)
+    if not tids:
+        tids = sorted(t["tid"] for t in R.tables if str(t.get("caption_num") or "").strip().startswith(num))
+        if len(tids) != 1:
+            return {"error": f"表号 {num} 没有对应唯一的表（前缀相同的 {len(tids)} 张）", "cands": tids[:10]}
+    return {"num": num, "tables": [tool_table(R, tid, max_rows, row_from) for tid in tids]}
 
 
 def tool_calc(formula, inputs, stated=None, unit=None):
@@ -503,7 +595,8 @@ def main():
             pass
     ap = argparse.ArgumentParser(description="开放审查层调查员工具（输出 JSON，自动记轨迹）")
     ap.add_argument("--run", required=True)
-    ap.add_argument("--line", default="", help="线号，如 L03；子线 L03.1")
+    ap.add_argument("--line", default="", help="线号，如 L03；子线 L03.1。S4/S5/S6 的 worker 填自己的任务 id")
+    ap.add_argument("--compact", action="store_true", help="输出压成一行 JSON（省 token，给子代理读）")
     sub = ap.add_subparsers(dest="tool", required=True)
     m = sub.add_parser("map"); m.add_argument("--chapter")
     s = sub.add_parser("search"); s.add_argument("terms", nargs="+"); s.add_argument("--regex", action="store_true")
@@ -514,6 +607,7 @@ def main():
     c = sub.add_parser("calc"); c.add_argument("--formula", required=True); c.add_argument("--inputs", required=True)
     c.add_argument("--stated"); c.add_argument("--unit")
     e = sub.add_parser("evidence"); e.add_argument("--loc", nargs="+"); e.add_argument("--chapter")
+    f = sub.add_parser("refs"); f.add_argument("terms", nargs="+"); f.add_argument("--max", type=int, default=20)
     st = sub.add_parser("stop"); st.add_argument("--outcome", required=True, choices=STOP_OUTCOMES); st.add_argument("--reason", default="")
     a = ap.parse_args()
 
@@ -533,9 +627,12 @@ def main():
     elif a.tool == "read":
         res = tool_read(R, a.from_pid, a.to_pid, a.max)
     elif a.tool == "table":
-        res = tool_table(R, a.tid, a.rows, a.row_from)
+        res = (tool_table_by_num(R, a.tid, a.rows, a.row_from) if CAPTION_NUM_RE.match(str(a.tid).strip())
+               else tool_table(R, a.tid, a.rows, a.row_from))
     elif a.tool == "calc":
         res = tool_calc(a.formula, a.inputs, a.stated, a.unit)
+    elif a.tool == "refs":
+        res = tool_refs(a.terms, a.max)
     else:
         res = tool_evidence(R, a.loc, a.chapter)
     # 轨迹里记本次调用触达的定位：read 的条目里段落用 loc、表用 table（溪山试点：原写法把 None 混进集合，
@@ -543,13 +640,16 @@ def main():
     if isinstance(res, list):          # search（每词一组命中）或 evidence --loc（每定位一条）
         hits = sorted({h for item in res if isinstance(item, dict)
                        for h in [item.get("loc")] + [x.get("loc") for x in item.get("hits") or []] if h})
+    elif isinstance(res, dict) and a.tool == "refs":     # 标准/法规清单：命中的是编号，不是定位
+        hits = [h.get("code") for h in res.get("hits") or [] if h.get("code")]
     elif isinstance(res, dict):        # read
         hits = sorted({h for x in res.get("items") or [] for h in (x.get("loc"), x.get("table")) if h})
     else:
         hits = []
     args = {k: v for k, v in vars(a).items() if k in ("terms", "regex", "chapter", "from_pid", "to_pid", "tid", "loc", "formula") and v}
     _log(a.run, {"line": a.line, "step": steps_used(a.run, a.line) + 1, "tool": a.tool, "args": args, "hit": hits[:12], "n": len(hits)})
-    print(json.dumps(res, ensure_ascii=False, indent=1))
+    # --compact：一行 JSON。子代理一轮读几十段时，indent=1 的换行与空格要占掉三四成 token
+    print(json.dumps(res, ensure_ascii=False, indent=None if a.compact else 1))
     return 0
 
 

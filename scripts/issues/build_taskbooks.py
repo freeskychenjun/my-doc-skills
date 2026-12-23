@@ -9,6 +9,14 @@
   * 事实卡冲突与计算复核 fail 单独生成复核任务书（默认只批注）；
   * 模型输出写到 tasks/out/，一期流水线不会自动采信未复核的模型提案。
 
+2026-12-23 进贤复盘后的三处改动（25 个章节任务里 45% 的轮次是 worker 手写 python 查原文、15% 在读 skill 自己的源码）：
+  * 任务书写全：42 条旧口径清单、本章已有的确定性结果（问题单、计算复核、事实卡）、查证工具命令、
+    字段规则（含置信度阈值的作用）、填好的样例、一条校验命令，都直接在任务书里，worker 不必再自己摸索；
+  * 任务书内嵌本章全文（段落带段落号、表格带网格），不必再解析章节 JSON；
+  * 小章并组：不足 MIN_TASK_BYTES 的章节块并入相邻块，一个任务审一组（S4-deep-G01…）。只并小块——
+    任务越少、单个越长，4 槽下收尾时越容易一个长任务独自占槽；并掉的是每个任务 2.4 分钟的固定开销。
+    tasks/chapters/CHxx.json 照旧逐块落盘（门禁 deep_chapters 查的是它）。
+
 用法：
   python scripts/issues/build_taskbooks.py --run _run/anhui
 """
@@ -17,19 +25,30 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import sys
+import time as sys_time
 from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+for _s in (str(ROOT / "scripts" / "open"), str(ROOT / "scripts" / "issues")):
+    if _s not in sys.path:
+        sys.path.insert(0, _s)
 from split_chapters import (split_document, validate_blocks,  # noqa: E402
                             MAX_PARAS as CH_MAX_PARAS, MAX_BYTES as CH_MAX_BYTES)
+import doctools as dt  # noqa: E402
+from semantic_collect import DEFAULT_MIN_CONFIDENCE  # noqa: E402
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
+
+MIN_TASK_BYTES = 3 * 1024      # 不足 3KB 的章节块并入相邻块
+BODY_TABLE_ROWS, BODY_CELL_MAX, BODY_MAX_CHARS = 12, 40, 60000
+STRONG_CAT = "强制性条文检查"
 
 
 def load(p: Path, default=None):
@@ -59,6 +78,99 @@ def rel(p: Path, base: Path) -> str:
 
 
 TOP_RE = re.compile(r"^\d{1,2}[\s\u3000]+\S.{0,29}$")
+
+
+def json_bytes(obj) -> int:
+    return len(json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"))
+
+
+def group_blocks(blocks):
+    """把章节块并成任务组：攒到 MIN_TASK_BYTES 就收一组；最后一组太小的并进前一组。
+    返回 [[block, …], …]，保持文档顺序，每块恰好属于一组。"""
+    groups, cur, cur_bytes = [], [], 0
+    for b in blocks:
+        if cur and cur_bytes >= MIN_TASK_BYTES:
+            groups.append(cur)
+            cur, cur_bytes = [], 0
+        cur.append(b)
+        cur_bytes += int(b.get("json_bytes") or 0)
+    if cur:
+        groups.append(cur)
+    if len(groups) > 1 and sum(int(b.get("json_bytes") or 0) for b in groups[-1]) < MIN_TASK_BYTES:
+        groups[-2].extend(groups.pop())
+    return groups
+
+
+def shown_run(run: Path) -> str:
+    """运行目录在任务书里的写法：带引号（项目路径里有空格，裸写进命令行就报错）。"""
+    try:
+        return '"' + run.resolve().relative_to(ROOT).as_posix() + '"'
+    except ValueError:
+        return f'"{run.resolve()}"'
+
+
+def validate_cmd(run: Path, task_id: str, output_rel: str) -> str:
+    return f'python -X utf8 scripts/issues/validate_out.py --run {shown_run(run)} {output_rel} --task {task_id}'
+
+
+def requirements_lines(strong: bool) -> str:
+    """42 条旧口径连 id、名称、说明，一行一条。整份不到 6KB，直接进每份任务书，worker 不必再去翻 references。"""
+    reqs = json.loads((ROOT / "references" / "requirements.json").read_text(encoding="utf-8-sig"))
+    out = []
+    for r in reqs:
+        if r.get("category") == STRONG_CAT and not strong:
+            continue
+        mark = "（强条）" if r.get("category") == STRONG_CAT else ""
+        text = str(r.get("content") or "").strip()
+        if len(text) > 160:
+            text = text[:160] + "…"
+        out.append(f"- `{r.get('id')}` {r.get('name', '')}{mark}：{text}")
+    return "\n".join(out)
+
+
+def _loc_in(locs, where) -> bool:
+    return any(str(x) in where for x in (locs or []) if x)
+
+
+def chapter_context(R, pids, props=None) -> str:
+    """本章已有的确定性结果：已入问题单的条目、计算复核、经过本章的事实卡、待复核计算命题。
+    都是脚本查出来的，worker 不该再当候选报一遍；以前要自己翻四五个 JSON 才知道这里有什么。"""
+    ps = set(pids)
+    ts = {t["tid"] for t in R.tables if t.get("para_idx_before") in ps}
+    where = ps | ts
+    ident = "；".join(f"{f.get('key')}={f.get('value')}" for f in R.facts
+                     if f.get("layer") == "项目身份" and f.get("key") and f.get("value"))
+    issues = [it for it in R.issues if _loc_in(it.get("loc"), where)]
+    calc = [c for c in R.calc if isinstance(c, dict) and _loc_in(c.get("loc"), where)]
+    facts = [f for f in R.facts if f.get("mode") == "numeric" and f.get("layer") != "项目身份"
+             and any(str(m.get("loc")) in where for m in f.get("mentions") or [])]
+    props = [x for x in (props or []) if _loc_in(x.get("loc"), where)]
+    out = []
+    if ident:
+        out += ["**项目身份**", ident, ""]
+    out.append(f"**已入问题单（{len(issues)} 条）**")
+    out += [f"- {it.get('id')}（{it.get('sev')}）{','.join(it.get('loc') or [])}：{str(it.get('detail') or '')[:140]}"
+            for it in issues[:40]] or ["（无）"]
+    out += ["", f"**计算复核（{len(calc)} 条；pass 的不必再看）**"]
+    out += [f"- {c.get('id')} `{c.get('rule')}` @ {','.join(c.get('loc') or [])}：{c.get('status')}"
+            f"（文中 {c.get('stated')}，复算 {c.get('expected')}）{str(c.get('detail') or c.get('reason') or '')[:80]}"
+            for c in calc if c.get("status") != "pass"] or ["（无 fail／skip）"]
+    out += ["", f"**经过本章的事实卡（{len(facts)} 张；同一个量在全文各处的取值与定位）**"]
+    for f in facts[:30]:
+        cl = "；".join(f"{c.get('raw')}×{c.get('count')}（{'、'.join((c.get('locs') or [])[:6])}）" for c in (f.get("clusters") or [])[:5]) or "—"
+        line = f"- **{f.get('key')}**（{f.get('unit') or '无单位'}，一期判定：{f.get('status')}）：{cl}"
+        if f.get("conflicts"):
+            line += "；一期已记为冲突（另有 S4-facts 任务复核，不要重复报）"
+        out.append(line)
+    if not facts:
+        out.append("（本章没有事实卡命中）")
+    if props:
+        out += ["", f"**待复核计算命题（{len(props)} 条未处理；全文候选见 calc/pending_propositions.json）**"]
+        for x in props[:20]:
+            have = "；".join(f"{k}={v.get('raw')}" for k, v in (x.get("have") or {}).items()) or "—"
+            out.append(f"- {x.get('id')} `{x.get('rule_name')}` @ {','.join(x.get('loc') or [])}：已有 {have}；缺 "
+                       f"{'、'.join((x.get('missing_labels') or {}).get(v, v) for v in x.get('missing') or [])}")
+    return "\n".join(out)
 
 
 def find_chapters(doc: dict):
@@ -128,7 +240,7 @@ def main():
         "  S4 候选 → 回扫验真（loc/quote）→ 置信度阈值 → 去重 → S5（两遍+仲裁）→ S6（有则必须 ok）→\n"
         "  通过者并入 `issues.json`（一律 fix=comment）与 `findings.json` 语义组，其余（含未验证/被拒）进 `suggestions.json`。\n"
         "- 每条候选必须带 `candidate_key`（`<task_id>#<下标>`）；S5/S6 用同一个键定位。\n"
-        "- 写入前请核对每条 `quote` 是否能在 `extract/doc.json` / `extract/tables.json` 中逐字找到。\n\n"
+        "- 写完成标记之前先跑任务书末尾的校验命令（`scripts/issues/validate_out.py`），全过再写。\n\n"
         "## 文件命名（回收器按前缀识别，写错就不生效）\n"
         "- S4 候选：`S4-*.json`（`candidates` 数组）。章节多时可几份任务书合写一个输出文件，`task_id` 自定。\n"
         "- S5 两遍：`S5-pass1-bNN.json`（`passes.pass1`）与 `S5-pass2-bNN.json`（`passes.pass2`）——必须是两个文件、两个独立上下文；"
@@ -139,7 +251,7 @@ def main():
         "- 计算命题：`S4-calc*.json`（`rows` + `propositions` 数组 + `unresolved` 数组）；"
         "`run.py` 重跑时先把其中的命题并入 `calc_propositions.json` 交 formula_lib 复算（命题必须回扫）。"
         "人工补写的命题放 `calc_propositions-*.json`。\n"
-        "- 开放审查（`--open yes`）：`S8-plan.json`（规划，`doc_scope` + `lines`）、`S8-line-Lxx.json`（调查线产出）、"
+        "- 开放审查（默认开，`--open no` 关闭）：`S8-plan.json`（规划，`doc_scope` + `lines`）、`S8-line-Lxx.json`（调查线产出）、"
         "`S8-review-W1-bxx.json`（复核，`reviews` 数组）、`S8-second-*.json`（高后果发现的第二复核）；由 `scripts/open/s8_host.py` 回收。\n",
         encoding="utf-8",
     )
@@ -151,16 +263,29 @@ def main():
 
     index = []
     written = []
+    old_s4 = {str(e.get("task_id")) for e in ((load(tasks / "index.json", {}) or {}).get("tasks") or [])
+              if str(e.get("task_id") or "").startswith("S4-")}
 
-    def emit(task_id, tpl_name, ctx, source_note=""):
+    def emit(task_id, tpl_name, ctx, source_note="", extra=None):
         txt = render(tpls[tpl_name], ctx)
         if source_note:
             txt += "\n\n---\n\n" + source_note
         p = tasks / f"{task_id}.md"
         p.write_text(txt, encoding="utf-8")
-        index.append({"task_id": task_id, "path": rel(p, run), "template": tpl_name,
-                      "output": rel(outdir / f"{task_id}.json", run)})
+        entry = {"task_id": task_id, "path": rel(p, run), "template": tpl_name,
+                 "output": rel(outdir / f"{task_id}.json", run)}
+        entry.update(extra or {})
+        index.append(entry)
         written.append(p)
+
+    # S4 任务书的公共部分：规则清单、查证命令、校验命令（路径都带引号，worker 整条照抄即可）
+    min_conf = f"{DEFAULT_MIN_CONFIDENCE:.2f}"
+    strong_note = ("本次开了强制性条文逐条对照：标「强条」的 11 条另有专门任务书，这里只在问题明显涉及时引用。"
+                   if strong else "标「强条」的 11 条本次不逐条对照（启动时未开），只在问题明显涉及时引用。")
+
+    def s4_common(tid, out_rel):
+        return {"DOC_NAME": doc_name, "ROOT": ROOT.as_posix(), "MIN_CONF": min_conf, "STRONG_NOTE": strong_note,
+                "TOOL": dt.tool_base(run, tid), "VALIDATE": validate_cmd(run, tid, out_rel)}
 
     # ---------- fast：旧证据切片 ----------
     if mode == "fast":
@@ -169,52 +294,66 @@ def main():
             reqs = sl.get("requirements", []) or []
             if isinstance(reqs, dict):
                 reqs = reqs.get("items", []) or []
-            req_ids = []
-            for r in reqs:
-                if isinstance(r, dict) and r.get("id"):
-                    req_ids.append(f"{r['id']}({r.get('name', '')})")
+            req_ids = [f"{r['id']}({r.get('name', '')})" for r in reqs if isinstance(r, dict) and r.get("id")]
             tid = f"S4-fast-{sp.stem}"
-            emit(tid, "s4_deep_review", {
-                "TASK_ID": tid, "DOC_NAME": doc_name, "MODE": "fast（旧证据切片）",
-                "SOURCES": f"`{rel(sp, run)}`",
-                "REQUIREMENT_IDS": "、".join(req_ids) if req_ids else "（该切片未绑定 requirement；按通用口径审查）",
-                "OUTPUT_FILE": f"tasks/out/{tid}.json",
-            })
+            out_rel = f"tasks/out/{tid}.json"
+            ctx = {"TASK_ID": tid, "MODE": "fast（旧证据切片）", "OUTPUT_FILE": out_rel, **s4_common(tid, out_rel),
+                   "SCOPE": (f"证据切片 `{rel(sp, run)}`；" + ("切片绑定的旧口径：" + "、".join(req_ids) if req_ids
+                                                               else "该切片未绑定 requirement，按通用口径审查"))}
+            ctx["REQUIREMENT_IDS"] = requirements_lines(strong)
+            ctx["CONTEXT"] = "（fast 档不预置本章结果；需要时用 `evidence` 命令查。）"
+            ctx["BODY"] = "（fast 档不内嵌全文：证据在上面那个切片文件里，用 Read 读它。）"
+            emit(tid, "s4_deep_review", ctx)
     else:
-        # ---------- deep：章节切片（按二级/三级标题切，超限硬切，单块≤400段且≤120KB） ----------
+        # ---------- deep：章节切片（按二级/三级标题切，超限硬切，单块≤400段且≤120KB），小章并成任务组 ----------
         blocks = split_document(doc)
         chv = validate_blocks(doc, blocks)
         chdir = tasks / "chapters"
         chdir.mkdir(parents=True, exist_ok=True)
-        for old in list(chdir.glob("CH*.json")) + list(tasks.glob("S4-deep-CH*.md")):
+        for old in list(chdir.glob("CH*.json")) + list(tasks.glob("S4-deep-CH*.md")) + list(tasks.glob("S4-deep-G*.md")):
             try:
                 old.unlink()
             except OSError:
                 pass
+        # json_bytes 只进索引与并组，不写进块本身（免得块因多出字段而超出上限）
+        sizes = {b["chapter_id"]: json_bytes(b) for b in blocks}
         for ch_doc in blocks:
-            chid = ch_doc["chapter_id"]
-            title = ch_doc["title"]
-            seg = ch_doc["paragraphs"]
-            cp = chdir / f"{chid}.json"
-            dump(cp, ch_doc)
-            tid = f"S4-deep-{chid}"
-            emit(tid, "s4_deep_review", {
-                "TASK_ID": tid, "DOC_NAME": doc_name, "MODE": "deep（章节切片 + 事实卡）",
-                "SOURCES": f"`{rel(cp, run)}`（章节切片）；引用表格时回查 `extract/tables.json`",
-                "REQUIREMENT_IDS": "见 `extract/_slices/group*.json` 的 requirements，或 `references/requirements.json`（42 条）",
-                "OUTPUT_FILE": f"tasks/out/{tid}.json",
-            }, source_note=("所属章：" + " > ".join(ch_doc.get("heading_path", [title])) +
-                           f"；段落数：{len(seg)}；章内表格数：{len(ch_doc['tables'])}；"
-                           f"切分方式：{ch_doc.get('role', '')}；"
-                           f"段落范围：{ch_doc.get('range', ['', ''])[0]}–{ch_doc.get('range', ['', ''])[1]}"))
+            dump(chdir / f"{ch_doc['chapter_id']}.json", ch_doc)
+        R = dt.Run(run)
+        props = [x for x in ((load(run / "calc" / "pending_propositions.json", {}) or {}).get("items") or [])
+                 if not x.get("processed")]
+        groups = group_blocks([{**b, "json_bytes": sizes[b["chapter_id"]]} for b in blocks])
+        req_text = requirements_lines(strong)
+        for gi, grp in enumerate(groups, 1):
+            tid = f"S4-deep-G{gi:02d}"
+            ids = [b["chapter_id"] for b in grp]
+            pids = [p["pid"] for b in grp for p in b["paragraphs"]]
+            titles = []
+            for b in grp:
+                t = str(b.get("title") or "")
+                if t and (not titles or titles[-1] != t):
+                    titles.append(t)
+            out_rel = f"tasks/out/{tid}.json"
+            span = f"{ids[0]}–{ids[-1]}" if len(ids) > 1 else ids[0]
+            ctx = {"TASK_ID": tid, "MODE": "deep（章节切片 + 事实卡）", "OUTPUT_FILE": out_rel, **s4_common(tid, out_rel),
+                   "SCOPE": (f"{span}（{len(ids)} 个章节块）：{' > '.join(titles)[:300]}；"
+                             f"段落 {pids[0]}–{pids[-1]} 共 {len(pids)} 段；表格 {sum(len(b['tables']) for b in grp)} 张")}
+            # 长文本放最后替换：报告原文、问题陈述里万一出现占位符样式的字样，不会被后面的替换动到
+            ctx["REQUIREMENT_IDS"] = req_text
+            ctx["CONTEXT"] = chapter_context(R, pids, props)
+            ctx["BODY"] = dt.render_block(R, pids, BODY_TABLE_ROWS, BODY_CELL_MAX, BODY_MAX_CHARS)
+            emit(tid, "s4_deep_review", ctx,
+                 extra={"chapters": ids, "json_bytes": sum(sizes[i] for i in ids), "paragraphs": len(pids)})
         dump(chdir / "index.json", {
             "schema": "dr-dr/chapter-index@1",
             "limits": {"paragraphs": CH_MAX_PARAS, "bytes": CH_MAX_BYTES},
             "validation": chv,
+            "min_task_bytes": MIN_TASK_BYTES,
+            "task_groups": [[b["chapter_id"] for b in g] for g in groups],
             "blocks": [dict({k: b.get(k) for k in
                              ("chapter_id", "title", "heading_path", "role", "split_part",
                               "paragraph_count", "paragraph_range", "range")},
-                            json_bytes=len(json.dumps(b, ensure_ascii=False, indent=1).encode("utf-8")))
+                            json_bytes=sizes[b["chapter_id"]])
                        for b in blocks],
         })
 
@@ -289,17 +428,42 @@ def main():
         }, source_note="\n".join(lines))
 
     # ---------- S5 / S6 通用任务书 ----------
+    s5_out, s6_out = "tasks/out/S5-cross-verify.json", "tasks/out/S6-verify.json"
     emit("S5-cross-verify", "s5_cross_verify", {
         "TASK_ID": "S5-cross-verify",
         "CANDIDATES": "`tasks/out/S4-*.json`（先完成 S4 任务书并产出候选后填写）",
-        "OUTPUT_FILE": "tasks/out/S5-cross-verify.json",
+        "OUTPUT_FILE": s5_out,
+        "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, "S5-cross-verify"),
+        "VALIDATE": validate_cmd(run, "S5-cross-verify", s5_out),
     })
     emit("S6-verify", "s6_verify", {
         "TASK_ID": "S6-verify",
         "CANDIDATES": "`tasks/out/S5-cross-verify.json` 中 decision=keep/downgrade 的条目",
-        "OUTPUT_FILE": "tasks/out/S6-verify.json",
+        "OUTPUT_FILE": s6_out,
+        "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, "S6-verify"),
+        "VALIDATE": validate_cmd(run, "S6-verify", s6_out),
     })
 
+    # 并组规则变了（或任务划分变了）：上次运行留下的、这次已不存在的 S4 产出挪到 tasks/out/_stale/，
+    # 否则回收器会把旧的任务级产出和新的并组产出一起回收，同一个问题出现两遍
+    new_s4 = {str(e["task_id"]) for e in index if str(e["task_id"]).startswith("S4-")}
+    stale = sorted(old_s4 - new_s4)
+    stale_dir = outdir / "_stale"
+    for tid in stale:
+        for p in (outdir / f"{tid}.json", run / "tasks" / "squad" / "done" / f"{tid}.json",
+                  run / "tasks" / "squad" / "progress" / f"{tid}.json"):
+            if p.is_file():
+                stale_dir.mkdir(parents=True, exist_ok=True)
+                dst = stale_dir / p.name
+                if dst.exists():
+                    dst = stale_dir / f"{p.stem}.{int(sys_time.time())}{p.suffix}"
+                shutil.move(str(p), str(dst))
+    if stale:
+        print(f"[build_taskbooks] 上次运行的 {len(stale)} 个 S4 任务这次不存在了（任务划分变了）：{', '.join(stale[:6])}"
+              f"{' …' if len(stale) > 6 else ''}；它们的旧产出挪到 tasks/out/_stale/，不参与回收。"
+              f"派单板账本若还是旧的，换新的运行目录或删掉 tasks/squad/board.json 重跑。")
+
+    n_groups = len({e["task_id"] for e in index if str(e["task_id"]).startswith("S4-deep-")})
     summary = {
         "schema": "dr-dr/taskbooks@1",
         "run_dir": str(run),
@@ -309,39 +473,47 @@ def main():
         "counts": {"taskbooks": len(index), "facts_conflicts": len(conflicts),
                    "calc_fail": len(fails), "calc_skip": len(skips), "calc_pending": len(pitems),
                    "chapter_blocks": (len(blocks) if mode != "fast" else 0),
+                   "s4_groups": n_groups,
                    "chapter_validation_ok": (bool(chv["ok"]) if mode != "fast" else None)},
         "tasks": index,
+        "stale_s4_tasks_moved": stale,
         "note": "任务书只提供 S4/S5/S6 的作业输入与输出格式；模型输出位于 tasks/out/。默认不采信；run.py --semantic-collect 或 scripts/issues/semantic_collect.py 会按确定性规则（quote/loc 回扫、去重、置信度阈值、S5 两遍+仲裁、S6）回收：通过者以 fix=comment 进入 issues/findings，其余留在 suggestions.json。",
     }
     dump(tasks / "index.json", summary)
     (tasks / "README.md").write_text(
         "# 深度审查任务书（S4/S5/S6）\n\n"
         f"- 文档：{doc_name}\n- 档位：{mode}\n- 任务书数：{len(index)}\n"
-        "- 事实卡冲突：%d 个；计算复核 fail：%d 条；skip：%d 条\n\n"
+        f"- 事实卡冲突：{len(conflicts)} 个；计算复核 fail：{len(fails)} 条；skip：{len(skips)} 条\n\n"
         "## 怎么用\n"
         "任务书里的 `<out>` 指本次运行目录（本 README 所在目录的上一级）。\n\n"
-        "1. 打开 `tasks/index.json`，按 `tasks[].path` 找到任务书。\n"
-        "2. S4：把任务书内容交给模型（或自己按任务书审）。输出写到 `tasks/out/<task_id>.json`，每条候选带 `candidate_key`（`<task_id>#<下标>`）。\n"
-        "3. S5：先 `python scripts/issues/build_s5_packets.py --run <out>` 生成证据包；复核者每批只读一个证据包、只写一个结果文件："
+        "1. 派活统一走 `scripts/squad.py`（见 SKILL.md「语义阶段怎么跑」）；主会话不要自己派。\n"
+        "2. S4：deep 档按任务组出任务书（`S4-deep-G01…`，不足 3KB 的章节块并入相邻块），任务书里已内嵌全文、"
+        "旧口径清单、脚本在本章已查出的结果和查证命令。输出写到 `tasks/out/<task_id>.json`，每条候选带 `candidate_key`（`<task_id>#<下标>`）。\n"
+        "3. worker 写完成标记前先跑任务书末尾的校验命令（`scripts/issues/validate_out.py`），全过再写 done。\n"
+        "4. S5：`python scripts/issues/build_s5_packets.py --run <out>` 生成证据包；复核者每批只读一个证据包、只写一个结果文件："
         "`tasks/out/S5-pass1-bNN.json` 与 `S5-pass2-bNN.json`（两个独立上下文；同一文件里写两遍不算两票）。\n"
-        "4. 两遍不一致的：`python scripts/issues/build_s5_arbitration.py --run <out>` 生成 `tasks/s5_packets/arbitration.json`，"
-        "逐条裁决写到 `tasks/out/S5-arbitration.json`（条目多时可拆成分片 `S5-arb-bNN.json`）。\n"
-        "5. S6：`python scripts/issues/build_s6_packets.py --run <out>` 生成 `tasks/s6_packets/batchNN.json`，逐批查证写 `tasks/out/S6-verify-bNN.json`。\n"
-        "6. 重跑 `run.py --semantic-collect`（或 `scripts/issues/semantic_collect.py --run <out>`）回收：quote/loc 回扫、置信度阈值、去重、"
+        "5. 两遍不一致的：`python scripts/issues/build_s5_arbitration.py --run <out>` 生成 `tasks/s5_packets/arbitration.json`，"
+        "逐条裁决写到 `tasks/out/S5-arbitration.json`（条目多时拆成分片 `S5-arb-bNN.json`）。\n"
+        "6. S6：`python scripts/issues/build_s6_packets.py --run <out>` 生成 `tasks/s6_packets/batchNN.json`，逐批查证写 `tasks/out/S6-verify-bNN.json`。"
+        "置信度低于 0.70 的候选不打包（它们只会进“低置信补充建议”）。\n"
+        "7. 重跑 `run.py --semantic-collect`（或 `scripts/issues/semantic_collect.py --run <out>`）回收：quote/loc 回扫、置信度阈值、去重、"
         "S5 两遍+仲裁、S6；通过的候选一律 fix=comment 并入 issues.json / findings.json，其余留在 `suggestions.json`。\n\n"
-        "派子代理的纪律：同时在跑的不超过 4 个（实测 15 个以上并发会把运行时内存耗尽、全部中断）；每个子代理只读一个文件、只写一个文件；"
+        "派子代理的纪律：同时在跑的不超过 4 个（实测 15 个以上并发会把运行时内存耗尽、全部中断）；每个子代理只读任务书指定的文件、只写一个文件；"
         "每完成 3–4 条就把已有结果整体重写进输出文件（增量写盘，中断可续）。\n\n"
         "## 目录\n"
-        "- `tasks/*.md`：任务书；`tasks/index.json`：索引\n"
+        "- `tasks/*.md`：任务书；`tasks/index.json`：索引（S4 条目带 `chapters`，列出它审的是哪几个章节块）\n"
         "- `tasks/chapters/CHxx.json`：deep 档章节切片（按二级/三级标题切分，单块≤400 段且≤120 KB，超限按段落硬切；含章内表格位置）；`tasks/chapters/index.json` 为切分索引与自检\n"
-        "- `tasks/out/`：模型输出目录\n" % (len(conflicts), len(fails), len(skips)),
-        encoding="utf-8")
+        "- `tasks/out/`：模型输出目录；`tasks/out/_stale/`：任务划分变了以后挪走的旧产出，不参与回收\n", encoding="utf-8")
 
     print(f"[build_taskbooks] mode={mode} 任务书 {len(index)} 份 → {tasks}")
     print(f"[build_taskbooks] facts_conflicts={len(conflicts)} calc_fail={len(fails)} calc_skip={len(skips)}")
     if mode != "fast":
-        print(f"[build_taskbooks] chapter_blocks={len(blocks)} validation_ok={chv['ok']} "
-              f"max_paragraphs={chv['max_paragraphs']} max_bytes={chv['max_bytes']}")
+        print(f"[build_taskbooks] chapter_blocks={len(blocks)} → S4 任务组 {n_groups} 个（不足 {MIN_TASK_BYTES // 1024}KB 的块并入相邻块）；"
+              f"validation_ok={chv['ok']} max_paragraphs={chv['max_paragraphs']} max_bytes={chv['max_bytes']}")
+        big = [(Path(e["path"]).name, Path(e["path"]).stat().st_size) for e in index
+               if str(e["task_id"]).startswith("S4-deep-") and (run / e["path"]).stat().st_size > 80 * 1024]
+        if big:
+            print(f"[build_taskbooks] 提醒：{len(big)} 份 S4 任务书超过 80KB（最大 {max(s for _, s in big)} 字节），worker 读起来慢：{', '.join(n for n, _ in big[:5])}")
     return 0
 
 

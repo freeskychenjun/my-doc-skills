@@ -22,32 +22,29 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from apply_track_changes import add_flag_comment, AUTHOR  # noqa: E402
-
-SRC_LABEL = {"legacy42": "旧42条口径", "facts": "跨章事实卡", "calc": "计算复核"}
-FIX_LABEL = {"comment": "需作者判断（不改原文）", "revise": "数字修订（已附依据批注）"}
+from comment_format import issue_comment  # noqa: E402
 
 
 def jload(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
 
 
-def comment_text(it):
-    sev = it.get("sev", "-")
-    evi = it.get("evi", "-")
-    src = SRC_LABEL.get(it.get("source"), it.get("source", ""))
-    pkg = it.get("pkg", "")
-    lines = [f"【深度校审·{it.get('req_name') or it.get('req')}】{it.get('id')}  [{sev}级 / {evi}]",
-             f"来源：{src}｜检查包：{pkg}｜定位：{', '.join(it.get('loc') or [])}" if src or pkg
-             else f"定位：{', '.join(it.get('loc') or [])}"]
-    q = it.get("quote") or ""
-    if q:
-        lines.append(f"原文：「{q}」")
-    if it.get("detail"):
-        lines.append(f"问题：{it['detail']}")
-    if it.get("suggest"):
-        lines.append(f"建议：{it['suggest']}")
-    lines.append(f"处理：{FIX_LABEL.get(it.get('fix'), it.get('fix', ''))}")
-    return "\n".join(lines)
+def comment_text(it, pm=None, tm=None, brief=None):
+    """Word 批注文字：一行要点 + 一行建议（S7 提要优先，缺省走确定性压缩）。"""
+    return issue_comment(it, pm or {}, tm or {}, brief=brief)
+
+
+def load_briefs(run):
+    """读 S7 提要；用 loc+quote 校验是否与当前问题单对得上，防止重跑后错配。"""
+    path = run / "writeback" / "comment_briefs.json"
+    if not path.exists():
+        return {}
+    try:
+        d = jload(path)
+    except Exception:  # noqa: BLE001
+        return {}
+    raw = d.get("briefs") if isinstance(d, dict) else d
+    return raw if isinstance(raw, dict) else {}
 
 
 def comment_count(docx_path):
@@ -81,11 +78,24 @@ def main():
     before = comment_count(a.inp)
 
     added, skipped, applied = 0, [], []
+    briefs = load_briefs(run)
+    brief_used = brief_fallback = brief_stale = 0
     for it in issues:
         if it.get("fix") == "revise":
             # 依据批注已由 apply_track_changes 的 flags 写入
             applied.append({"id": it.get("id"), "mode": "basis_flag_existing"})
             continue
+        iid = str(it.get("id"))
+        brief = None
+        if iid in briefs:
+            b = briefs[iid] or {}
+            if b.get("loc") == it.get("loc") and b.get("quote") == it.get("quote"):
+                brief = b
+                brief_used += 1
+            else:
+                brief_stale += 1
+        if brief is None:
+            brief_fallback += 1
         loc = (it.get("loc") or [""])[0]
         pid = loc
         if loc.startswith("T"):
@@ -100,7 +110,7 @@ def main():
             skipped.append({"id": it.get("id"), "loc": loc, "why": f"段落序越界 {ix}"})
             continue
         try:
-            add_flag_comment(doc, paras[ix], comment_text(it))
+            add_flag_comment(doc, paras[ix], comment_text(it, pm, tm, brief=brief))
             added += 1
             applied.append({"id": it.get("id"), "mode": "comment", "anchor": p["pid"], "ix": ix})
         except Exception as e:  # noqa: BLE001
@@ -116,7 +126,7 @@ def main():
             ix = int(e.get("ix"))
             if not (0 <= ix < len(paras)):
                 extra_skipped.append({"id": e.get("id"), "why": f"段落序越界 {ix}"}); continue
-            add_flag_comment(doc, paras[ix], "【逐段润色 · 存疑批注（未改原文）】" + str(e.get("flag") or ""))
+            add_flag_comment(doc, paras[ix], "【文字体例建议（未改原文）】\n" + str(e.get("flag") or ""))
             extra_added += 1
             applied.append({"id": e.get("id"), "mode": "polish_flag_only", "ix": ix})
         except Exception as ex:  # noqa: BLE001
@@ -137,6 +147,8 @@ def main():
            "expected_added": expected_added, "expected_comments": expected,
            "polish_extra_comments": len(extra),
            "polish_extra_comments_added": extra_added, "extra_skipped": extra_skipped,
+           "briefs_used": brief_used, "briefs_fallback": brief_fallback,
+           "briefs_stale": brief_stale,
            "skipped": skipped, "author": AUTHOR, "anchors": applied}
     (run / "writeback").mkdir(parents=True, exist_ok=True)
     (run / "writeback" / "attach_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1),
@@ -144,7 +156,9 @@ def main():
     print(json.dumps({k: rep[k] for k in ("issues", "comment_issues", "revise_issues", "comments_before",
                                            "comments_added", "comments_after", "expected_added",
                                            "expected_comments", "polish_extra_comments",
-                                           "polish_extra_comments_added", "skipped", "extra_skipped")},
+                                           "polish_extra_comments_added", "briefs_used",
+                                           "briefs_fallback", "briefs_stale",
+                                           "skipped", "extra_skipped")},
                      ensure_ascii=False, indent=1))
     print("out: " + str(out))
     if (skipped or extra_skipped or added != issues_with_comment

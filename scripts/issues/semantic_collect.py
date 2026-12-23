@@ -44,8 +44,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SUPSUB = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789")
-WS_RE = re.compile(r"\s+")
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+from doc_text import norm_frag, table_hay
+
 LOC_RE = re.compile(r"(?<![A-Za-z0-9])([PT]\d{2,4})")
 ID_RE = re.compile(r"^I(\d+)$")
 SEMANTIC_SOURCE = "semantic"
@@ -61,7 +63,9 @@ PARSE_ERRORS = []
 
 def load(path, default):
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        # utf-8-sig：worker 可能用带 BOM 的写法（进贤 v2 实测 S5-pass1-b01.json 带 BOM，
+        # 旧代码整份读不进来，32 条候选里 30 条被判成 pending_s5）。
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except Exception:
         return default
 
@@ -69,7 +73,7 @@ def load(path, default):
 def load_tracked(path):
     """读 tasks/out 下的 JSON；解析失败时记录并返回 (None, True)。"""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8")), False
+        return json.loads(Path(path).read_text(encoding="utf-8-sig")), False
     except Exception as e:  # noqa: BLE001
         PARSE_ERRORS.append({"file": Path(path).name, "error": str(e)[:200]})
         return None, True
@@ -81,7 +85,7 @@ def dump(path, obj):
 
 
 def norm_text(s):
-    return WS_RE.sub("", str(s or "").translate(SUPSUB))
+    return norm_frag(s)
 
 
 def _is_semantic_group(g):
@@ -100,17 +104,8 @@ def doc_index(doc):
     paras = {p.get("pid"): p for p in (doc.get("paragraphs") or []) if p.get("pid")}
     tables = {t.get("tid"): t for t in (doc.get("tables") or []) if t.get("tid")}
     pnorm = {pid: norm_text(p.get("text")) for pid, p in paras.items()}
-    thay = {}
-    for tid, t in tables.items():
-        parts = [str(t.get("caption") or ""), str(t.get("header") or "")]
-        grid = t.get("grid") or []
-        if isinstance(grid, list):
-            for row in grid:
-                if isinstance(row, (list, tuple)):
-                    parts.extend(str(c) for c in row)
-                else:
-                    parts.append(str(row))
-        thay[tid] = norm_text("".join(parts))
+    # 与 quality_gate.check_quotes 共用 doc_text.table_hay：题注 + 每行 " | " 拼接
+    thay = {tid: table_hay(t) for tid, t in tables.items()}
     return {"paras": paras, "tables": tables, "pnorm": pnorm, "thay": thay}
 
 

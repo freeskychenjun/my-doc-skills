@@ -38,6 +38,9 @@ from pathlib import Path
 from docx import Document
 from docx.oxml.ns import qn
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'extract'))
+from lib_docx import run_vert_align, fmt_vert_text, wt_text  # noqa: E402
+
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
 AUTHOR = 'AI校正'
@@ -163,8 +166,22 @@ def collect_layout(p):
                 continue
             rpr = child.find(f'{W}rPr')
             rpr_copy = copy.deepcopy(rpr) if rpr is not None else None
+            va = run_vert_align(child)
+            mapped_any = False
+            plain = []
             for t in child.findall(f'{W}t'):
-                for ch in (t.text or ''):
+                raw = t.text or ''
+                mapped = fmt_vert_text(raw, va)
+                if mapped != raw:
+                    mapped_any = True
+                plain.append(mapped)
+            if mapped_any and rpr_copy is not None:
+                # 上下标格式已换算成 Unicode 字符（m³），重建时去掉 vertAlign，避免双重上标
+                va_el = rpr_copy.find(f'{W}vertAlign')
+                if va_el is not None:
+                    rpr_copy.remove(va_el)
+            for seg in plain:
+                for ch in seg:
                     chars.append((ch, rpr_copy))
         else:
             extras.append((len(chars), copy.deepcopy(child)))
@@ -294,10 +311,39 @@ def restore_ws(p, prefix, suffix, core_chars):
         p.append(make_run(suffix, rpr))
 
 
+def format_comment(comment):
+    """批注文字紧凑排版：段前段后 0、单倍行距、宋体五号（10.5pt），首行要点加粗。"""
+    from docx.shared import Pt
+    for i, para in enumerate(comment.paragraphs):
+        pf = para.paragraph_format
+        pf.space_before = Pt(0)
+        pf.space_after = Pt(0)
+        pf.line_spacing = 1.0
+        ppr = para._p.get_or_add_pPr()
+        if ppr.find(f"{W}contextualSpacing") is None:
+            ppr.append(_make(f"{W}contextualSpacing"))
+        for run in para.runs:
+            run.font.name = "宋体"
+            run.font.size = Pt(10.5)
+            if i == 0:
+                run.bold = True
+            rpr = run._r.get_or_add_rPr()
+            rf = rpr.find(f"{W}rFonts")
+            if rf is not None:
+                rf.set(qn("w:eastAsia"), "宋体")
+                rf.set(qn("w:cs"), "宋体")
+            if rpr.find(f"{W}szCs") is None:
+                szcs = _make(f"{W}szCs")
+                szcs.set(f"{W}val", "21")
+                rpr.append(szcs)
+    return comment
+
+
 def add_flag_comment(doc, p, text):
     """在段落 p 上锚定一条 Word 批注（python-docx 只建内容，锚点需手写
     commentRangeStart/End + commentReference）。返回 True/False。"""
     cm = doc.comments.add_comment(text, author=AUTHOR, initials='AI')
+    format_comment(cm)
     cid = str(cm.comment_id)
     start = _make(f'{W}commentRangeStart'); start.set(f'{W}id', cid)
     end = _make(f'{W}commentRangeEnd'); end.set(f'{W}id', cid)
@@ -399,7 +445,7 @@ def main():
             skipped += 1; skip_reasons.append(f"id{r['id']} paraIndex越界")
             outcome[r['id']] = (False, 'paraIndex越界'); continue
         p = paras[idx]
-        cur_text = ''.join(t.text or '' for t in p.findall(f'.//{W}t')).strip()
+        cur_text = ''.join(wt_text(t) for t in p.findall(f'.//{W}t')).strip()
         if cur_text != original.strip():
             skipped += 1; skip_reasons.append(f"id{r['id']} 段落内容已变化,跳过")
             outcome[r['id']] = (False, '段落内容已变化'); continue

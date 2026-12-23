@@ -70,6 +70,83 @@ def pick_table_cols(table, hint):
     return caption
 
 
+# ---- 水库对象绑定（object_bind）：多水库报告里把特征值归到各自水库，不把别的水库的值池进同一张卡。
+# 归到哪个对象看段落/章节的主语：段落里先点名的是 {area} 就归它，先点名别的 X水库/X电站 就不是；
+# 段落没点名时看 section 路径（如“水库调度规程 / 七星水库 / 防洪调度”）。
+# 仅当 --area 在本报告正文里出现时才启用过滤；否则沿用旧行为（默认“两湖”对水库报告不误筛）。
+_OBJ_TOKEN_RE = re.compile(r"(?<![\u4e00-\u9fa5])([\u4e00-\u9fa5]{2,3})(?:水库|水电站|电站|大坝)")
+_OBJ_SUFFIX_RE = re.compile(r"(?:水库工程|水库|水电站|电站|大坝|枢纽)$")
+_OBJ_GENERIC_RE = re.compile(
+    r"老旧|病险|中小型|小型|中型|大型|梯级|水库|水电站|电站|大坝|枢纽|部分|全部|各个|所有|各类|"
+    r"相关|主要|重要|一般|其他|另外|以上|以下|控制|附近|周边|下游|上游|干流|支流|流域|渠道|坝后|"
+    r"调节|保障|利用|联合|承接|收集|施工|分析|评估|提高|全面|根据|由于|考虑|情况|时候|以及|"
+    r"一旦|加强|包括|参数|落实|结合|开展|增设|目前|保证|承担|确保|距离|满足|完善|守牢|进行|"
+    r"采取|要求|涉及|位于|存在|达到|超过|低于|高于|属于|成为|作为|具有|设有|建有|均为|共计|合计|"
+    r"一是|二是|三是|四是|五是|六是|七是|八是|九是|十是|水情|工情|雨情|险情|汛情|灾情|该|此|这|两|各|每|全|某|本|其|座")
+
+
+def _obj_base(name):
+    return _OBJ_SUFFIX_RE.sub("", norm(str(name or "")))
+
+
+def _same_object(a, b):
+    x, y = _obj_base(a), _obj_base(b)
+    return bool(x) and bool(y) and (x == y or x in y or y in x)
+
+
+def _object_token_inventory(doc):
+    """别的对象的已知名字池：全文出现 >=2 次，或出现在段首（段首是点名的对象）。
+    只出现一次、又在句中的“X大坝”（如实测里的“月进行大坝”“保证大坝”“承担水库”）多是动词+通用名词，不是对象名。"""
+    counts = {}
+    starts = set()
+    for p in doc.get("paragraphs", []):
+        text = p.get("text") or ""
+        for m in _OBJ_TOKEN_RE.finditer(text):
+            tok = m.group(0)
+            if _OBJ_GENERIC_RE.search(_obj_base(tok)):
+                continue
+            counts[tok] = counts.get(tok, 0) + 1
+            if re.fullmatch(r"[\s\d（）()一二三四五六七八九十、.）]*", text[:m.start()]):
+                starts.add(tok)
+    return {tok for tok, n in counts.items() if n >= 2} | starts
+
+
+def _other_object_hits(text, area, inventory):
+    """段落里“另一个对象”的起始位置（只认已知对象名，过滤通用词如“中型水库”“该水库”）。"""
+    out = []
+    for m in _OBJ_TOKEN_RE.finditer(text or ""):
+        tok = m.group(0)
+        if tok not in inventory:
+            continue
+        if _same_object(tok, area) or (area and _obj_base(area) and _obj_base(area) in tok):
+            continue
+        if _OBJ_GENERIC_RE.search(_obj_base(tok)):
+            continue
+        out.append(m.start())
+    return out
+
+
+def _area_present(doc, area):
+    return bool(area) and any(area in (p.get("text") or "") for p in doc.get("paragraphs", []))
+
+
+def _obj_scope_ok(p, area, area_active, inventory):
+    """object_bind 字段：该段落里的取值是否属于 {area}。"""
+    if not area_active:
+        return True
+    text = p.get("text") or ""
+    sec = p.get("section") or ""
+    apos = [m.start() for m in re.finditer(re.escape(area), text)]
+    if apos:
+        opos = _other_object_hits(text, area, inventory)
+        return (not opos) or min(apos) < min(opos)
+    if area in sec:
+        return True
+    if _other_object_hits(sec, area, inventory):
+        return False
+    return not _other_object_hits(text, area, inventory)
+
+
 def _numeric_or_none(text):
     try:
         return float(str(text).replace(",", ""))
@@ -103,11 +180,15 @@ def extract_mentions(doc, spec):
     # 事实卡绑定具名对象：scope_include 里的 {area} 由运行时的 --area 给出（默认“两湖”，即安徽样例）。
     # 不能用“涝区”这类泛词代替——安徽实测会把各排片、各水位带的耕地都抽进同一张卡，真信号被淹没。
     area = str(spec.get("_area") or "两湖")
+    area_active = _area_present(doc, area)
+    obj_inventory = _object_token_inventory(doc) if area_active else set()
+    obj_scope_cache = {}
     mentions = {f["key"]: [] for f in fields}
     for f in fields:
         key = f["key"]
         mode = f.get("mode", "numeric")
         target_unit = f.get("unit", "")
+        obj_bind = bool(f.get("object_bind"))
         for pat in f.get("patterns", []):
             rx = re.compile(pat)
             for p in doc.get("paragraphs", []):
@@ -121,6 +202,13 @@ def extract_mentions(doc, spec):
                     continue
                 if f.get("require_context") and not any(c in text for c in f["require_context"]):
                     continue
+                if obj_bind:
+                    ok = obj_scope_cache.get(p.get("pid"))
+                    if ok is None:
+                        ok = _obj_scope_ok(p, area, area_active, obj_inventory)
+                        obj_scope_cache[p.get("pid")] = ok
+                    if not ok:
+                        continue
                 for mm in rx.finditer(text):
                     gd = mm.groupdict()
                     if mode == "text":

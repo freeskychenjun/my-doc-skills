@@ -26,6 +26,9 @@ from pathlib import Path
 
 from docx import Document
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "extract"))
+from lib_docx import wt_text  # noqa: E402
+
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789")
 NUM = re.compile(r"\d+(?:\.\d+)?")
@@ -44,7 +47,9 @@ def _anc(el, tag):
     return None
 
 
-def views(p):
+def views(p, normalize=True):
+    """返回 (接受视图, 拒绝视图)。normalize=True 时把 run 级上下标换算成 Unicode 字符
+    （与新版抽取同口径）；False 保留 XML 纯文本（兼容旧 run 的 doc.json）。"""
     acc, rej = [], []
     # python-docx 1.2.0 的 Paragraph.text 会把下列内联元素折算为字符；终检必须与
     # 抽取所用口径一致，否则目录段里的 w:tab（如“概述\t1”）会被误报为丢字。
@@ -59,7 +64,7 @@ def views(p):
         if _anc(t, W + "txbxContent") is not None:
             continue
         if t.tag == W + "t":
-            txt = t.text or ""
+            txt = wt_text(t) if normalize else (t.text or "")
             if _anc(t, W + "ins") is not None:
                 acc.append(txt)
             elif _anc(t, W + "del") is not None:
@@ -77,7 +82,7 @@ def views(p):
                 acc.append(txt); rej.append(txt)
         elif t.tag == W + "delText":
             if _anc(t, W + "ins") is None:
-                rej.append(t.text or "")
+                rej.append(wt_text(t) if normalize else (t.text or ""))
     return "".join(acc), "".join(rej)
 
 
@@ -180,13 +185,15 @@ def main():
         # 含既有修订的段不会进修订计划（build_rewrites 已排除），期望接受视图 = 抽取文本
         exp_acc = expected_after.get(i, (orig, ""))[0]
         acc, rej = views(p)
+        acc_raw, rej_raw = views(p, normalize=False)
         acc_all.append(acc); orig_all.append(orig)
         if acc.strip() != rej.strip() and i not in pre_rev:
             actual_changed.append(i)
-        if acc.strip() != exp_acc.strip():
+        # doc.json 可能是新版抽取（已换算上下标）或旧 run（XML 纯文本），两种视图任一吻合即算一致
+        if acc.strip() != exp_acc.strip() and acc_raw.strip() != exp_acc.strip():
             accept_mm.append({"ix": i, "pid": docj["paragraphs"][i]["pid"], "issue": expected_after.get(i, ("", ""))[1],
                               "got": acc[:200], "want": exp_acc[:200]})
-        if i not in pre_rev and rej.strip() != orig.strip():
+        if i not in pre_rev and rej.strip() != orig.strip() and rej_raw.strip() != orig.strip():
             # 含既有修订的段：抽取按接受视图读文本，拒绝视图本来就不同，不参与比对
             reject_mm.append({"ix": i, "pid": docj["paragraphs"][i]["pid"], "got": rej[:200], "want": orig[:200],
                               "orig_len": len(orig), "rej_len": len(rej)})

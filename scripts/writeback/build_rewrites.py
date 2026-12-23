@@ -6,8 +6,8 @@
      且与 issue.revision.new_para_text（若有）一致。
   2. **只改数字**：数值 token 序列对齐后只能有 1 个位置不同，且恰为 before→after；
      不允许因改写把别的数字/数字个数改掉，更不允许把非零数字改成 0。
-  3. **依据批注**：每个修订段带一条依据批注（事实卡多数派 / 计算复核过程与输入定位），
-     审查者可按批注拒绝；计算复核的批注明确「若输入有误请改源数据」。
+   3. **依据批注**：每个修订段带一条简短依据（旧值→新值、一句事实分布或复算依据、
+      口径/输入不同可拒绝的提醒）；完整过程留在校审报告，审查者可按批注拒绝。
 
 用法:
   python scripts/writeback/build_rewrites.py --run _run/anhui
@@ -21,6 +21,11 @@ import re
 import sys
 from collections import Counter
 from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import comment_format as cf  # noqa: E402
 
 NUM = re.compile(r"\d+(?:\.\d+)?")
 SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789")
@@ -58,48 +63,42 @@ def _fmt(v):
     return str(v)
 
 
-def basis_comment(it):
-    """生成挂在修订段上的依据批注（Word 批注，作者 AI校正）。"""
+def basis_comment(it, pm=None, tm=None):
+    """生成挂在修订段上的依据批注：只留旧值→新值、一句依据和拒绝提醒。
+
+    修订锚点已标出原文；公式全式、全部输入、逐处定位与复算过程留在校审报告。
+    """
     rv = it.get("revision") or {}
     b = rv.get("basis") or {}
-    head = f"【{it.get('req_name', it.get('req', '复核'))}｜自动修订依据】{it.get('id')}"
-    lines = [head, f"片段（{', '.join(it.get('loc') or [])}）：「{rv.get('before_context') or it.get('quote', '')}」",
-             f"修订：{rv.get('before')} → {rv.get('after')}"]
+    title = cf.friendly_title(it.get("req_name", it.get("req", "复核")))
+    lines = [f"【校审修订 · {title}】",
+             f"修订：{rv.get('before')} → {rv.get('after')}（请核对后接受或拒绝）"]
     if b.get("type") == "fact_majority":
-        clusters = b.get("clusters") or []
-        cl = "；".join(f"{_fmt(c.get('value'))}{b.get('unit', '')}×{c.get('count')}（{','.join(c.get('locs') or [])}）"
-                      for c in clusters)
-        lines.append(f"事实卡：{b.get('fact')}；多数派 {_fmt(b.get('majority'))}{b.get('unit', '')}"
-                     f"（{b.get('majority_count')}/{b.get('total')} 处）")
-        lines.append("取值分布：" + cl)
-        lines.append("注：多数派只说明文内一致性，不等于设计依据。若为统计口径/亩与 km² 换算差异，"
-                     "请拒绝本修订并核对源数据后改原文。")
+        unit = b.get("unit", "")
+        clusters = "、".join(f"{_fmt(c.get('value'))}{unit}{c.get('count')}处"
+                              for c in (b.get("clusters") or []))
+        if len(clusters) > 64:
+            clusters = f"多数{_fmt(b.get('majority'))}{unit}（{b.get('majority_count')}/{b.get('total')}处）"
+        lines.append(cf._clip(f"依据：文中{clusters}。", cf.DETAIL_MAX))
+        lines.append("提醒：多数只说明文内一致；口径或单位不同请拒绝本修订。")
     elif b.get("type") == "calc":
-        lines.append(f"规则：{b.get('rule_name') or b.get('rule')}（{b.get('calc_id') or it.get('calc_id', '')}）")
-        lines.append(f"公式：{b.get('formula', '')}")
-        parts = []
-        for i in b.get("inputs") or []:
-            if "value" in i:
-                s = f"{i.get('name')}={_fmt(i.get('value'))}{i.get('unit') or ''}"
-            elif "count" in i:
-                s = f"{i.get('name')}：{i.get('count')}台×{_fmt(i.get('unit_power_kW'))}kW"
-            else:
-                s = str(i)
-            if i.get("loc"):
-                s += f"（{i.get('loc')}）"
-            parts.append(s)
-        if parts:
-            lines.append("输入：" + "；".join(parts))
-        lines.append(f"复算：{b.get('expression', '')}")
         tol = b.get("tolerance")
         tol_s = ""
         if tol is not None:
             tol_s = f"，容差 ±{tol:.6g}"
-        lines.append(f"文中值 {_fmt(b.get('stated'))}，复算值 {_fmt(b.get('expected'))}{tol_s}")
-        lines.append("注：本次自动修订只改结果数字；若输入值本身有误（取数、单位、分区不一致），"
-                     "请拒绝本修订并改源数据。")
+        rule = b.get("rule_name") or b.get("rule") or "计算复核"
+        formula = b.get("formula", "")
+        subject = b.get("subject") or ""
+        basis = (f"依据：按「{rule}」" + (f"公式 {formula}，" if formula else "")
+                 + (f"{subject} " if subject else "")
+                 + f"复算 {_fmt(b.get('expected'))}{b.get('unit', '')}（原写 {_fmt(b.get('stated'))}{b.get('unit', '')}{tol_s}）。")
+        lines.append(cf._clip(basis, cf.DETAIL_MAX))
+        lines.append("提醒：输入取数或口径不同请拒绝本修订，不要只改结果。")
     else:
-        lines.append(str(it.get("detail") or ""))
+        lines.append(cf._clip("依据：" + cf.humanize_text(str(it.get("detail") or ""), pm or {}, tm or {}),
+                              cf.DETAIL_MAX))
+        lines.append("提醒：口径不同请拒绝本修订。")
+    lines.append("详情见校审报告。")
     return "\n".join(lines)
 
 
@@ -116,6 +115,7 @@ def main():
     issues = jload(run / "issues.json")
     pm = {p["pid"]: p for p in doc["paragraphs"]}
     by_ix = {p["ix"]: p for p in doc["paragraphs"]}
+    tm = {t["tid"]: t for t in doc.get("tables", [])}
 
     # 源文档自带的修订：这些段不能写新修订（抽取按拒绝视图读文本，写回按接受视图比对）
     pre_rev_ix = set()
@@ -163,7 +163,7 @@ def main():
             errors.append(f"{it.get('id')}: 源段 {pid} 含既有修订，无法写入新修订；"
                           f"请先在 Word 里接受或拒绝源文档的修订"); continue
         rewrite = {"id": it.get("id"), "paraIndex": p["ix"], "original": text, "newText": new,
-                   "flags": [basis_comment(it)], "issue_ids": [it.get("id")],
+                   "flags": [basis_comment(it, pm, tm)], "issue_ids": [it.get("id")],
                    # 有意的数字改动，豁免写回层的数字 guard（润色条目不豁免）；改对与否由三检验与终检负责
                    "numExempt": True,
                    "numeric_change": {"before": before, "after": after}}

@@ -9,8 +9,12 @@
 
 用法:
   python scripts/issues/build_s6_packets.py --run _run/xishan [--batch-size 24] [--min-confidence 0.7]
+                                              [--max-bytes 112640] [--incremental]
 输入: <run>/tasks/out/S5-*.json、<run>/tasks/s5_packets/batch*.json
 输出: <run>/tasks/s6_packets/batchNN.json、index.json
+
+2026-12-23：--incremental 保留已有批次、只为还没打包的候选追加新批（派单板流水用：某一批两遍投齐、定了的
+候选就进 S6，不等全部 S5 交齐）；批的字节数到了 --max-bytes 也收批。collect_items 供派单板直接调用。
 """
 from __future__ import annotations
 
@@ -26,17 +30,19 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import semantic_collect as sc  # noqa: E402
-from build_s5_packets import _para_evidence, _table_evidence  # noqa: E402
+from build_s5_packets import _chunk, _para_evidence, _table_evidence  # noqa: E402
+from doc_text import table_caption  # noqa: E402
 
 PID_RE = re.compile(r'(?<![A-Za-z0-9])P(\d{1,4})(?!\d)')
 TID_RE = re.compile(r'(?<![A-Za-z0-9])T(\d{1,4})(?!\d)')
 TNUM_RE = re.compile(r'表\s*(\d+(?:\.\d+)+)')
 CITED_MAX = 10          # 每条候选最多打包多少个被引用的段落/表格
+S6_MAX_BYTES = 110 * 1024   # 一批证据包的字节数上限（到了就收批，见 build_s5_packets._chunk）
 
 
 def load(p, default=None):
     try:
-        return json.loads(Path(p).read_text(encoding='utf-8'))
+        return json.loads(Path(p).read_text(encoding='utf-8-sig'))
     except Exception:
         return default
 
@@ -55,10 +61,10 @@ def _cited_refs(doc, text, exclude):
         if tid not in seen and tid in tids:
             seen.add(tid)
             out.append(('T', tid))
-    # 按表号引用：同一张表跨页拆成多个表体时 caption_num 相同，全部带上
+    # 按表号引用：同一张表跨页拆成多个表体时 caption_num 相同，全部带上（表题写在表格首行时以首行为准）
     nums = defaultdict(list)
     for t in (doc.get('tables') or []):
-        num = str(t.get('caption_num') or '').strip()
+        num = table_caption(t)[1]
         if num:
             nums[num].append(t.get('tid'))
     for m in TNUM_RE.finditer(text or ''):
@@ -91,14 +97,20 @@ def _cited_evidence(doc, docidx, detail, suggest, loc0):
     return out
 
 
-def build(run: Path, batch_size: int = 24, min_confidence: float = 0.0, only=None):
+def collect_items(run: Path, min_confidence: float = 0.0, only=None, files=None):
+    """两遍一致或经仲裁、最终决定为 keep/downgrade 的候选，连同证据。
+    返回 (items, unresolved, low_conf)。两遍票数不够、或两遍不一致又没仲裁的，都在 unresolved 里——
+    流水时另一遍还没交的候选也在这里，等它交了下一次调用自然会出来。
+    files 给了只读这些 S5／仲裁产出（派单板只交已交卷的：没交卷的 worker 还在整体重写输出文件）。"""
     only = {k for k in (only or []) if k}
     out_dir = run / 'tasks' / 'out'
+    paths = ([Path(f) if Path(f).is_absolute() else run / f for f in files] if files
+             else sorted(out_dir.glob('S5-*.json')))
     doc = sc.load(run / 'extract' / 'doc.json', {}) or {}
     docidx = sc.doc_index(doc)
     votes = defaultdict(list)
-    for p in sorted(out_dir.glob('S5-*.json')):
-        if 'arbitration' in p.stem.lower():
+    for p in paths:
+        if 'arbitration' in p.stem.lower() or 'arb' in p.stem.lower():
             continue
         for pname, lst in ((load(p, {}) or {}).get('passes') or {}).items():
             for e in lst or []:
@@ -107,7 +119,7 @@ def build(run: Path, batch_size: int = 24, min_confidence: float = 0.0, only=Non
                     votes[k].append((str(e.get('decision') or '').lower(), str(e.get('reason') or '')))
     arb = {}
     # 仲裁结果可能分片写成多份（S5-arb-b01.json…）或合成一份 S5-arbitration.json，与回收器口径一致：全部读取
-    for p in sorted(out_dir.glob('S5-*.json')):
+    for p in paths:
         data = load(p, {})
         if not isinstance(data, dict):
             continue
@@ -153,25 +165,46 @@ def build(run: Path, batch_size: int = 24, min_confidence: float = 0.0, only=Non
             'cited': _cited_evidence(doc, docidx, c.get('detail'), c.get('suggest'), loc0),
             's5': {'decision': dec, 'reason': reason},
         })
+    return items, unresolved, low_conf
+
+
+def build(run: Path, batch_size: int = 24, min_confidence: float = 0.0, only=None,
+          max_bytes: int = S6_MAX_BYTES, incremental: bool = False, files=None, keep_tail: bool = True):
+    """keep_tail=False（派单板流水时用）：末尾不到半批的零头先不打包，同 build_s5_packets.build。"""
+    items, unresolved, low_conf = collect_items(run, min_confidence, only, files)
     pdir = run / 'tasks' / 's6_packets'
     pdir.mkdir(parents=True, exist_ok=True)
-    for old in pdir.glob('batch*.json'):
-        old.unlink()
-    batches = []
-    for b, start in enumerate(range(0, len(items), batch_size), 1):
-        chunk = items[start:start + batch_size]
+    idx = load(pdir / 'index.json', {}) or {}
+    old_batches = list(idx.get('batches') or []) if incremental else []
+    if not incremental:
+        for old in pdir.glob('batch*.json'):
+            old.unlink()
+    else:
+        have = {k for b in old_batches for k in b.get('keys') or []}
+        items = [x for x in items if x['candidate_key'] not in have]
+        low_conf = sorted(set(low_conf) - have)
+        unresolved = sorted(set(unresolved) - have)
+    batches = list(old_batches)
+    chunks = _chunk(items, batch_size, max_bytes)
+    held = 0
+    if not keep_tail and len(chunks) > 1 and len(chunks[-1]) * 2 < batch_size:
+        held = len(chunks.pop())
+    for b, chunk in enumerate(chunks, len(old_batches) + 1):
         name = f'batch{b:02d}.json'
         (pdir / name).write_text(json.dumps({'batch': b, 'candidates': chunk}, ensure_ascii=False, indent=1),
                                  encoding='utf-8')
         batches.append({'file': f'tasks/s6_packets/{name}', 'count': len(chunk),
                         'keys': [x['candidate_key'] for x in chunk]})
-    index = {'schema': 'dr-dr/s6-packets@2', 'total': len(items), 'batch_size': batch_size,
-             'min_confidence': min_confidence, 'batches': batches,
-             'unresolved_conflicts': unresolved, 'skipped_low_confidence': low_conf}
+    index = {'schema': 'dr-dr/s6-packets@2', 'total': sum(x['count'] for x in batches), 'batch_size': batch_size,
+             'max_bytes': max_bytes, 'min_confidence': min_confidence, 'batches': batches,
+             'unresolved_conflicts': unresolved, 'skipped_low_confidence': low_conf, 'held_tail': held}
     (pdir / 'index.json').write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding='utf-8')
-    print(f'[build_s6_packets] 待查证 {len(items)} 条 → {len(batches)} 批（每批 ≤{batch_size}）；'
-          f'两遍不一致且未仲裁 {len(unresolved)} 条；置信度 < {min_confidence} 未打包 {len(low_conf)} 条')
-    for b in batches:
+    print(f'[build_s6_packets] 待查证 {index["total"]} 条 → {len(batches)} 批（每批 ≤{batch_size}'
+          + (f' 且 ≤{max_bytes // 1024}KB' if max_bytes else '')
+          + (f'；本次新增 {sum(x["count"] for x in batches[len(old_batches):])} 条' if incremental else '')
+          + f'；两遍不一致且未仲裁 {len(unresolved)} 条；'
+          f'置信度 < {min_confidence} 未打包 {len(low_conf)} 条')
+    for b in batches[len(old_batches):]:
         print(f"   {b['file']}: {b['count']} 条")
     return index
 
@@ -182,13 +215,15 @@ def main():
     ap.add_argument('--batch-size', type=int, default=24)
     ap.add_argument('--min-confidence', type=float, default=0.0,
                     help='低于该置信度的候选不打包（回收器同样会按阈值留在建议区）')
+    ap.add_argument('--max-bytes', type=int, default=S6_MAX_BYTES, help='一批的字节数上限（0 表示不限）')
+    ap.add_argument('--incremental', action='store_true', help='保留已有批次，只为还没打包的候选追加新批')
     ap.add_argument('--only-keys', default='',
                     help='只为这些 candidate_key 打包（文本文件，每行一个）；用于仲裁后只查证新增条目')
     a = ap.parse_args()
     only = None
     if a.only_keys:
         only = [ln.strip() for ln in Path(a.only_keys).read_text(encoding='utf-8').splitlines() if ln.strip()]
-    build(Path(a.run).resolve(), max(1, a.batch_size), max(0.0, a.min_confidence), only)
+    build(Path(a.run).resolve(), max(1, a.batch_size), max(0.0, a.min_confidence), only, max(0, a.max_bytes), a.incremental)
     return 0
 
 

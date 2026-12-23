@@ -5,8 +5,11 @@
 一条命令：
   python scripts/run.py "<报告.docx>" --out _run/<slug> --yes
 
-默认：启动确认三项取默认（逐段润色 否、强制性条文逐条对照 否、检查包按标题自动推荐）；
---yes 表示接受这些默认 / 显式传入的选择，适合自动化与验收。
+默认：逐段润色 开（2026-12-23 起）、强制性条文逐条对照交互时询问（默认否）、检查包按标题自动推荐；
+开放审查（S8）开、过了复核的开放发现写 Word 批注也开（2026-12-22 起）；
+交互时第 4 项之后要选档（1 速审 / 2 完整 / 3 深度；回车速审），--open-tier 可直接指定；
+非交互或 --yes 未指定 --open-tier 时用速审档。
+--open no 关闭开放审查，--open-writeback no 让开放发现只进报告；--yes 接受默认，适合自动化与验收。
 
 自动化覆盖：
   1) 统一抽取（doc.json） → 2) 确定性证据（det_*）→ 3) 事实卡 → 4) 计算复核 →
@@ -65,25 +68,93 @@ def ask(prompt, default=False):
     return s in ("y", "yes", "是", "1", "true")
 
 
-def resolve_open(a, interactive):
-    """开放审查层（S8）开不开：默认关，`--open yes` 才开；交互时问一句（默认否）。
-    2026-12-20 两份样例跑完后没有进默认——方案 §15.14 的止损条件是“与一期重复率过半就不上标准档”，
-    溪山 0.477 压线过，瓦埠湖 0.571 过半。"""
-    if a.open != "auto":
-        return a.open == "yes"
+def resolve_polish(a, interactive):
+    """逐段润色（两遍改写+仲裁+查证）：2026-12-23 起默认开。
+    交互时确认一句（默认是）；非交互 / --yes 取是；--polish no 关闭。"""
+    if a.polish != "auto":
+        return a.polish == "yes"
     if interactive:
-        return ask("4. 是否做开放审查（速审档：约 1 小时，4 个读者各读一块、直接写结论，未经独立复核；默认只进报告）？", False)
+        return ask("1. 是否启用逐段润色（两遍改写+仲裁+查证）？", True)
+    return True
+
+
+def resolve_strong(a, interactive):
+    """强制性条文逐条对照：仍默认否，交互时询问；非交互 / --yes 取否；
+    --strong-articles yes 开启（只生成任务书，不自动判合规）。"""
+    if a.strong_articles != "auto":
+        return a.strong_articles == "yes"
+    if interactive:
+        return ask("2. 是否启用强制性条文逐条对照（工作量大）？", False)
     return False
 
 
+def resolve_open(a, interactive):
+    """开放审查层（S8）开不开：默认开，`--open no` 才关；交互时问一句（默认是），随后应选档位。
+    2026-12-22 用户把开放审查改为默认。2026-12-20 两份样例的重复率曾把它列为可选层，
+    那段历史口径已被这次用户决定覆盖（见 README §20）。"""
+    if a.open != "auto":
+        return a.open == "yes"
+    if interactive:
+        return ask("4. 是否做开放审查（模型自主追线、脚本把关；下一步选档位；过了复核的发现默认写入 Word 批注）？", True)
+    return True
+
+
+def resolve_open_writeback(a, open_on, interactive):
+    """开放审查过了复核的发现是否写入 Word 批注（仅批注，不改字）：2026-12-22 起默认写。
+    `--open no` 时恒为 False；`--open-writeback no` 只进报告；auto 交互时问一句（默认是），
+    非交互 / `--yes` 也取是。"""
+    if not open_on:
+        return False
+    if a.open_writeback != "auto":
+        return a.open_writeback == "yes"
+    if interactive:
+        return ask("   开放审查过了复核的发现是否写入 Word 批注？", True)
+    return True
+
+
 OPEN_TIER_NOTE = {"fast": "速审档，约 1 小时", "standard": "完整档，约 8 小时", "deep": "深度档，约 12 小时"}
+OPEN_TIER_ASK = (
+    "4b. 开放审查选哪一档？\n"
+    "    1 速审档：约 1 小时（4 个读者各读一块、直接写处置，未经独立复核）\n"
+    "    2 完整档：约 8 小时（规划者+调查+独立复核+定论+归并）\n"
+    "    3 深度档：约 12 小时（完整档再加第二波与高后果第二复核者）\n"
+    "    请输入 1/2/3 [1]："
+)
 
 
-def resolve_open_tier(a):
-    """开放审查档位：不给就是速审档（一拨 4 个读者各读一块、直接写处置，脚本核对并合并，100 页约 1 小时）。
-    full 是原来的完整档（规划者+调查+独立复核+定论+归并），deep 是深度档（再加第二波与高后果第二复核者）——都要显式要。"""
-    t = a.open_tier if a.open_tier != "auto" else "fast"
+def ask_open_tier():
+    """交互选开放审查档位：回车速审档；输入不合要求会重问。"""
+    while True:
+        try:
+            s = input(OPEN_TIER_ASK).strip().lower()
+        except (EOFError, OSError):
+            return "fast"
+        if s in ("", "1", "fast"):
+            return "fast"
+        if s in ("2", "full", "standard"):
+            return "standard"
+        if s in ("3", "deep"):
+            return "deep"
+        print("请输入 1、2 或 3。")
+
+
+def resolve_open_tier(a, interactive=False):
+    """开放审查档位：显式 --open-tier 优先；否则交互时问用户（1 速审/2 完整/3 深度，回车速审）。
+    非交互或 --yes 未指定时用速审档。full 即原来的完整档（内部记作 standard），deep 是深度档。"""
+    t = a.open_tier
+    if t == "auto":
+        t = ask_open_tier() if interactive else "fast"
     return {"full": "standard"}.get(t, t)
+
+
+def s8_stage_for(open_tier, out):
+    """重跑 run.py 时 S8 走哪一步：速审档首次（还没发线）只 prepare，发过线之后走 auto 收卷并重新并单。
+
+    build_issues 每次都用 findings.json 重建 issues.json；而 fast 档由派单板发线、产出由 s8_host.py
+    收卷并单（source=open）。若重跑 run.py 仍只 prepare，上一轮并入的开放发现会被重建冲掉——
+    进贤 v2 实测：49 → 44 条，开放发现全丢。"""
+    out = Path(out)
+    return "prepare" if (open_tier == "fast" and not (out / "open" / "lines_wave1.json").exists()) else "auto"
 
 
 class Runner:
@@ -149,12 +220,13 @@ def main():
     ap.add_argument("--allow", default="", help="artifacts 回归预期变更，逗号分隔（覆盖 run_config 的 artifacts_allow）")
     ap.add_argument("--deep-baseline", default="", help="事实卡/计算快照基线 json（默认取 golden 目录下 deep_snapshot.json）")
     ap.add_argument("--area", default="两湖",
-                    help="事实卡绑定的对象名（替换字段作用域里的 {area}）；默认“两湖”即安徽样例，如 --area 瓦埠湖")
+                    help="事实卡绑定的对象名（替换字段作用域里的 {area}；水库包 object_bind 字段也用它）；默认“两湖”即安徽样例，如 --area 瓦埠湖 / --area 七星水库")
     ap.add_argument("--mode", choices=["fast", "deep"], default="fast",
                     help="快速档=按旧证据切片生成 S4 任务书；深度档=按整章切出 tasks/chapters/CHxx.json 并逐章生成任务书（事实卡/计算复核两档都跑）")
     ap.add_argument("--polish", choices=["auto", "no", "yes"], default="auto",
-                    help="启动确认 1：逐段润色（auto=交互时询问；非交互或 --yes 时取否）")
-    ap.add_argument("--strong-articles", choices=["auto", "no", "yes"], default="auto", help="启动确认 2：强制性条文逐条对照（默认否）")
+                    help="启动确认 1：逐段润色（2026-12-23 起默认开；auto=交互时确认默认是；非交互或 --yes 取是；--polish no 关闭）")
+    ap.add_argument("--strong-articles", choices=["auto", "no", "yes"], default="auto",
+                    help="启动确认 2：强制性条文逐条对照（默认否；交互时询问）")
     ap.add_argument("--packages", default="", help="启动确认 3：检查包（默认按标题自动推荐）")
     ap.add_argument("--yes", "-y", action="store_true", help="接受默认/显式选择，不交互确认")
     ap.add_argument("--no-writeback", action="store_true", help="只跑到问题单，不写回 docx（调试）")
@@ -164,12 +236,14 @@ def main():
     ap.add_argument("--semantic-collect", action="store_true",
                     help="回收 tasks/out 的 S4/S5/S6（及人工三审）提案：回扫验真→去重→S5/S6→并入 issues/findings（其余进 suggestions）")
     ap.add_argument("--open", choices=["auto", "no", "yes"], default="auto",
-                    help="开放审查层（S8，方案 §15）：模型自主追线、脚本把关；默认关，--open yes 才开（auto=交互时询问，非交互或 --yes 时取否）")
+                    help="开放审查层（S8，方案 §15）：模型自主追线、脚本把关；2026-12-22 起默认开，"
+                         "auto=交互时询问（默认是），选是后再选档位；非交互或 --yes 取是；--open no 关闭")
     ap.add_argument("--open-writeback", choices=["auto", "no", "yes"], default="auto",
-                    help="开放审查过了复核的发现是否写入 Word 批注（入单 source=open，evi=E4，只批注）；默认只进报告")
+                    help="开放审查过了复核的发现是否写入 Word 批注（入单 source=open，evi=E4，只批注）；"
+                         "2026-12-22 起默认开（auto 交互时默认是）；--open-writeback no 只进报告；--open no 时不写")
     ap.add_argument("--open-tier", choices=["auto", "fast", "full", "standard", "deep"], default="auto",
-                    help="开放审查档位：fast=速审档（默认；一拨 4 个读者各读一块、直接写处置，约 1 小时）；"
-                         "full（即 standard）=完整档：规划者+调查+独立复核+定论+归并，约 8 小时；deep=深度档，再加第二波与第二复核者，约 12 小时")
+                    help="开放审查档位：auto=交互时选档（1 速审/2 完整/3 深度，回车速审），非交互或 --yes 未指定时用速审档；"
+                         "fast=速审档（约 1 小时）；full（即 standard）=完整档（约 8 小时）；deep=深度档（约 12 小时）")
     a = ap.parse_args()
 
     docx = Path(a.docx).resolve()
@@ -201,15 +275,10 @@ def main():
     if unknown:
         ap.error(f"未知检查包: {unknown}")
 
-    if a.polish == "auto":
-        polish = False if a.yes or not sys.stdin.isatty() else ask("1. 是否启用逐段润色（两遍改写+仲裁+查证）？", False)
-    else:
-        polish = a.polish == "yes"
-    if a.strong_articles == "auto":
-        strong = False if a.yes or not sys.stdin.isatty() else ask("2. 是否启用强制性条文逐条对照（工作量大）？", False)
-    else:
-        strong = a.strong_articles == "yes"
-    if not a.packages and not (a.yes or not sys.stdin.isatty()):
+    _interactive = bool(sys.stdin.isatty()) and not a.yes
+    polish = resolve_polish(a, _interactive)
+    strong = resolve_strong(a, _interactive)
+    if not a.packages and _interactive:
         ans = input(f"3. 检查包自动推荐为 {','.join(packages)}；要修改请直接输入（如 core,hydro），回车接受：").strip()
         if ans:
             packages = [x.strip() for x in ans.split(",") if x.strip()]
@@ -219,21 +288,22 @@ def main():
             if _unknown:
                 ap.error(f"未知检查包: {_unknown}")
 
-    open_on = resolve_open(a, bool(sys.stdin.isatty()) and not a.yes)
-    if open_on and a.open_writeback == "auto":
-        open_wb = False if a.yes or not sys.stdin.isatty() else ask("   开放审查过了复核的发现是否写入 Word 批注？", False)
-    else:
-        open_wb = open_on and a.open_writeback == "yes"
-    open_tier = resolve_open_tier(a)
+    open_on = resolve_open(a, _interactive)
+    open_tier = resolve_open_tier(a, interactive=_interactive and open_on)
+    open_wb = resolve_open_writeback(a, open_on, _interactive)
 
     r.log("=" * 70)
     r.log("design-report-deep-review · 一期一键流水线")
     r.log(f"文档: {docx}")
     r.log(f"运行目录: {out}")
-    r.log("启动确认: " + json.dumps({"逐段润色": "是" if polish else "否（默认）",
+    r.log("启动确认: " + json.dumps({"逐段润色": "是（默认）" if polish else "否",
                                     "强制性条文逐条对照": "是" if strong else "否（默认）",
-                                     "检查包": packages, "开放审查（S8）": ("是（" + OPEN_TIER_NOTE.get(open_tier, open_tier) + "）" if open_on else "否（默认）"),
+                                     "检查包": packages, "开放审查（S8）": ("是（" + OPEN_TIER_NOTE.get(open_tier, open_tier) + "）" if open_on else "否"),
+                                     "开放写回Word批注": "是" if open_wb else "否",
                                     "档位": a.mode, "自动接受": bool(a.yes)}, ensure_ascii=False))
+    if "reservoir" in packages and a.area == "两湖":
+        r.log("[提示] 选了水库包：水库事实卡也按 --area 绑定对象；多水库/梯级电站报告请传 --area <对象名>"
+              "（如 --area 七星水库），否则各水库的总库容、正常蓄水位等会被池进同一张卡。")
     if polish:
         r.log("[S6b] 已启用逐段润色：自动编排 prep → 两遍改写产物 → 合并/仲裁/查证 → finalize；"
               "未提供外部改写产物时使用确定性预改写（auto_fix，两遍相同）。")
@@ -353,17 +423,21 @@ def main():
             return finish(rc, "[FAIL] semantic_collect 失败")
     if open_on:
         # 开放审查层（S8）：一期产物冻结后才跑；每跑一次按现状往下推一步（规划→发线→收集→复核结论）。
-        # 默认只进报告；--open-writeback yes 时过了复核的发现才入单（source=open，只批注）。
-        rc = r.step("5c/8 开放审查主持 (S8 s8_host)", [PY, ROOT / "scripts/open/s8_host.py", "--run", out])
+        # 2026-12-22 起默认写入 Word（过了复核的发现才入单，source=open，只批注）；--open-writeback no 只进报告。
+        # 速审档只准备、不发线（2026-12-23）：读者任务书由派单板在认领那一刻生成，截止时刻从那一刻起算——
+        # 以前流水线里就发线，读者在派单板里排队（深度档要排在 S4 后面），轮到开工时截止时刻常常已经过了。
+        # 但派单板发过线（open/lines_wave1.json 已存在）之后重跑本脚本，要走 auto 收卷并重新并入 issues：
+        # 上面 build_issues 刚把 issues 从 findings.json 重建过，上一轮 s8_host 写进去的 source=open 条目不在了
+        # （进贤 v2 实测：重跑后 49→44 条，开放发现 4 条全丢）。
+        rc = r.step("5c/8 开放审查主持 (S8 s8_host)", [PY, ROOT / "scripts/open/s8_host.py", "--run", out,
+                                                       "--stage", s8_stage_for(open_tier, out)])
         if rc != 0:
             return finish(rc, "[FAIL] 开放审查主持失败")
         if open_tier == "fast":
-            # 速审档只跑脚本这一步不产出发现：读者是子代理，要主会话一条消息同时派出，到点再收卷（§15.18）
-            _dl = load(out / "open" / "deadline.json", {}) or {}
-            r.log("[S8] 速审档：读者任务书 tasks/S8-line-L*.md（每块附全文），**一条消息同时派出**"
-                  + (f"，截止 {max(_dl.values())[11:16]}" if _dl else "") +
-                  "；读者产出落到 tasks/out/ 后重跑本脚本（或 s8_host.py --stage auto）收卷出报告。"
-                  "没排进这一拨的块在 open/lines_wave1.json 的 queued 里，要查就 s8_host.py --stage launch-queued。")
+            r.log("[S8] 速审档：读者任务书由派单板发线。`python -X utf8 scripts/squad.py --run <out> --lean --json next` "
+                  "会先让 s8_host 出正好一批读者任务书（tasks/S8-line-Lxx.md，任务 id 是 Lxx）并认领空槽，截止时刻按认领时间起算；"
+                  "同一条消息把 assignments[].prompt 派出去。读者产出落到 tasks/out/ 后重跑本脚本（或 s8_host.py --stage auto）收卷出报告。"
+                  "深度档（mode=deep）下读者等 S4 交齐再发线，任务书里附有 S4 在这一块已报的候选。")
 
     # ---------------- 5b. 逐段润色（S6b，两遍改写 → 合并/仲裁/查证 → finalize） ----------------
     if polish:

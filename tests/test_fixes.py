@@ -17,7 +17,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SELFTEST = ROOT / "_run" / "_selftest"
-for _d in ("scripts/calc", "scripts/evidence", "scripts/extract", "scripts/issues", "scripts/polish"):
+for _d in ("scripts/calc", "scripts/evidence", "scripts/extract", "scripts/issues", "scripts/polish",
+           "scripts/writeback"):
     sys.path.insert(0, str(ROOT / _d))
 
 
@@ -127,14 +128,15 @@ class AttachCommentsTests(unittest.TestCase):
         d.add_paragraph("第二段。")
         d.comments.add_comment("作者原有批注", author="作者", initials="作")
         d.save(str(src))
-        doc = {"paragraphs": [{"pid": "P0000", "ix": 0, "kind": "body", "section": "",
+        doc = {"paragraphs": [{"pid": "P0000", "ix": 0, "kind": "body", "section": "第一章 概况 / 第二节 规模",
                                "text": "第一段原文，排涝模数0.5m3/s/km2。"},
                               {"pid": "P0001", "ix": 1, "kind": "body", "section": "", "text": "第二段。"}],
                "tables": []}
         (base / "extract" / "doc.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         issues = [{"id": "I0001", "pkg": "core", "req": "x", "req_name": "测试", "sev": "C", "evi": "E4",
-                   "loc": ["P0000"], "quote": "排涝模数0.5m3/s/km2", "detail": "d", "suggest": "s",
-                   "fix": "comment", "source": "legacy42"}]
+                   "loc": ["P0000"], "quote": "排涝模数0.5m3/s/km2",
+                   "detail": "缺检查（原 42 条检查「测试」；旧自动检查汇总型问题，引文取一例）；原汇总说明：a->b",
+                   "suggest": "s", "fix": "comment", "source": "legacy42"}]
         (base / "issues.json").write_text(json.dumps(issues, ensure_ascii=False), encoding="utf-8")
         out = base / "out.docx"
         p = run_py([ROOT / "scripts/writeback/attach_comments.py", "--run", base, "--in", src, "--out", out])
@@ -143,6 +145,259 @@ class AttachCommentsTests(unittest.TestCase):
         self.assertEqual(rep["comments_before"], 1)
         self.assertEqual(rep["comments_added"], 1)
         self.assertEqual(rep["comments_after"], 2)
+        # 批注面向作者：只留问题与建议，不出现内部编号/证据等级/检查包/P 段落号；旧自述括号已清理
+        import re
+        import zipfile
+        with zipfile.ZipFile(out) as z:
+            xml = z.read("word/comments.xml").decode("utf-8", "ignore")
+        txt = "".join(re.findall(r"<w:t[^>]*>([^<]*)</w:t>", xml))
+        self.assertIn("【一般】测试", txt)
+        self.assertIn("建议：s", txt)
+        self.assertNotIn("详情见校审报告", txt)
+        self.assertNotIn("问题：", txt)
+        self.assertNotIn("原文：", txt)
+        self.assertNotIn("第一章 概况 / 第二节 规模", txt)
+        for bad in ("I0001", "E4", "core", "P0000", "旧自动检查"):
+            self.assertNotIn(bad, txt)
+        # 批注排版：宋体五号（sz=21）、段前段后 0、单倍行距，首行要点加粗
+        self.assertIn('w:eastAsia="宋体"', xml)
+        self.assertIn('w:sz w:val="21"', xml)
+        self.assertIn('w:before="0" w:after="0"', xml)
+        self.assertIn('w:line="240"', xml)
+        self.assertIn("<w:b/>", xml)
+
+
+class SuperscriptFormatTests(unittest.TestCase):
+    """run 级上标（vertAlign）在抽取/终检时换成为 Unicode 上标字符：m3（3 为上标）→ m³。"""
+
+    def _docx(self):
+        from docx import Document
+        base = SELFTEST / "superscript"
+        if base.exists():
+            shutil.rmtree(base)
+        base.mkdir(parents=True)
+        path = base / "sup.docx"
+        d = Document()
+        para = d.add_paragraph()
+        para.add_run("第一级控泄流量7110m")
+        r = para.add_run("3"); r.font.superscript = True
+        para.add_run("/s，与4940m")
+        r = para.add_run("3"); r.font.superscript = True
+        para.add_run("/s一致；下标CO")
+        r = para.add_run("2"); r.font.subscript = True
+        para.add_run("。")
+        d.save(str(path))
+        return path
+
+    def test_extract_and_views_normalize_vert_align(self):
+        from docx import Document
+        from lib_docx import para_text, para_text_accept
+        from verify_revisions import views
+        from postapply_check import view_text
+        p = self._docx()
+        doc = Document(str(p))
+        para = doc.paragraphs[0]
+        want = "第一级控泄流量7110m³/s，与4940m³/s一致；下标CO₂。"
+        self.assertEqual(para_text(para), want)
+        self.assertEqual(para_text_accept(para), want)
+        el = [c for c in doc.element.body if c.tag.endswith("}p")][0]
+        self.assertEqual(views(el)[0], want)
+        self.assertEqual(view_text(el, True), want)
+
+    def test_collect_layout_converts_and_strips_vert_align(self):
+        from docx import Document
+        from apply_track_changes import collect_layout
+        p = self._docx()
+        doc = Document(str(p))
+        el = [c for c in doc.element.body if c.tag.endswith("}p")][0]
+        chars, _ = collect_layout(el)
+        self.assertIn("³", "".join(c for c, _ in chars))
+        self.assertIn("₂", "".join(c for c, _ in chars))
+        for ch, rpr in chars:
+            if ch in ("³", "₂"):
+                self.assertIsNone(rpr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}vertAlign"))
+
+    def test_scan_protect_does_not_revert_unit_superscript(self):
+        from scan_protect import scan_formatted
+        p = self._docx()
+        fmt = scan_formatted(p)
+        for info in fmt.values():
+            self.assertEqual(info.get("reverts"), [])
+
+
+class ConciseCommentsTests(unittest.TestCase):
+    """Word 批注只留两行：一行要点（加粗）+ 一行建议；依据留校审报告。"""
+
+    def test_fallback_comment_is_two_lines_and_bounded(self):
+        import re
+        from comment_format import ADVICE_MAX, TITLE_MAX, issue_comment, _soften_loc_tokens
+        text = issue_comment({
+            "req_name": "深度语义审查", "sev": "B", "loc": ["P0002"],
+            "quote": "不应在批注里再贴一遍的长原文",
+            "detail": ("本段进水口平台顶高程写36.60m，但P0003及P0004均为36.00m。"
+                       "P0002、P0003、P0004三处里只有本段不同；后文逐项计算和复算过程不再放进批注框。"),
+            "suggest": "核对该值；若与P0001、P0003、P0004一致，改为36.00m并与P0001、P0003、P0004统一。",
+            "fix": "comment", "source": "semantic",
+        })
+        lines = text.split("\n")
+        self.assertEqual(len(lines), 2, text)
+        self.assertTrue(lines[0].startswith("【重要】"))
+        self.assertLessEqual(len(lines[0]) - 4, TITLE_MAX + 1)
+        self.assertTrue(lines[1].startswith("建议："))
+        self.assertLessEqual(len(lines[1]) - 3, ADVICE_MAX + 1)
+        self.assertNotIn("原文：", text)
+        self.assertNotIn("详情见校审报告", text)
+        self.assertNotIn("相应处", text)
+        self.assertFalse(re.search(r"[PT]\d{3,4}", text))
+        self.assertEqual(_soften_loc_tokens("与P0010、P0020、P0030统一", ["P0002"]),
+                         "与文中相关处统一")
+
+    def test_fact_comment_states_conflict_without_long_distribution(self):
+        import re
+        from comment_format import issue_comment
+        text = issue_comment({
+            "req_name": "跨章事实卡一致性·正常蓄水位", "sev": "B", "loc": ["P0002"],
+            "quote": "正常蓄水位26.50m",
+            "detail": ("正常蓄水位出现2种取值：26.50m（16处：P0001、P0002、P0003）；"
+                       "152.0m（1处：P0004）。多数派明确（16/17）。"
+                       "S4 事实卡复核（同口径不同值）：后面很长的复核论证不应塞进批注框。"),
+            "suggest": "核实 正常蓄水位 的权威取值并统一各章表述；未核实前保持原文，仅作批注。",
+            "fix": "comment", "source": "facts",
+            "fact_key": "正常蓄水位", "fact_conflict": {"unit": "m", "clusters": [
+                {"value": 26.5, "count": 16}, {"value": 152.0, "count": 1}]},
+            "fact_review": {"judgement": "同口径不同值"},
+        })
+        lines = text.split("\n")
+        self.assertEqual(len(lines), 2, text)
+        self.assertTrue(lines[0].startswith("【重要】"))
+        self.assertIn("正常蓄水位", lines[0])
+        self.assertIn("26.5m", lines[0])
+        self.assertIn("152m", lines[0])
+        self.assertIn("核实", lines[1])
+        self.assertNotIn("多数派明确", text)
+        self.assertNotIn("未核实前保持原文", text)
+        self.assertFalse(re.search(r"[PT]\d{3,4}", text))
+
+    def test_open_suggestion_keeps_the_question_not_the_research_manual(self):
+        from comment_format import issue_comment
+        text = issue_comment({
+            "req_name": "开放审查·原文错误", "sev": "C", "loc": ["P0002"],
+            "detail": "本处给出7.50m，而文中给出8.77m，两个水头口径不同。",
+            "suggest": ("需进一步核实：核实最大工作水头按26.50m还是27.77m取值；"
+                       "去哪核实：初步设计报告及规范；报告内定不了的原因：两套口径并存；"
+                       "核实后：按核定结果修改并统一。"),
+            "fix": "comment", "source": "open",
+        })
+        self.assertIn("建议：核实最大工作水头按26.50m还是27.77m", text)
+        self.assertNotIn("去哪核实", text)
+        self.assertNotIn("报告内定不了", text)
+        self.assertNotIn("核实后", text)
+
+    def test_s7_brief_takes_priority_and_is_validated(self):
+        from comment_format import issue_comment, validate_brief
+        it = {"req_name": "深度语义审查", "sev": "A", "loc": ["P0002"],
+              "detail": "很长的论证" * 20, "suggest": "很长的建议" * 20,
+              "fix": "comment", "source": "semantic"}
+        text = issue_comment(it, brief={"title": "整段疑为他项目文字误植",
+                                        "advice": "删除本段并全文排查残留"})
+        self.assertEqual(text, "【严重】整段疑为他项目文字误植\n建议：删除本段并全文排查残留")
+        ok = validate_brief({"title": "短标题", "advice": "短建议"})
+        self.assertEqual(ok[2], [])
+        self.assertTrue(validate_brief({"title": "题" * 30, "advice": "建议"})[2])
+        self.assertTrue(validate_brief({"title": "标题", "advice": "议" * 30})[2])
+        self.assertTrue(validate_brief({"title": "见P0123", "advice": "改"})[2])
+        self.assertTrue(validate_brief({"title": "标题", "advice": "依据E2"})[2])
+        self.assertTrue(validate_brief({"title": "", "advice": "改"})[2])
+
+    def test_clip_prefers_sentence_boundary(self):
+        from comment_format import _clip
+        s = "第一句说清问题。第二句还有很长的复算过程，不应整段塞进批注框里，这里继续补足很多文字。"
+        c = _clip(s, 30)
+        self.assertTrue(c.endswith("…"))
+        self.assertIn(c[-2], "。！？；，、：")
+        self.assertLessEqual(len(c), 31)
+        self.assertEqual(_clip("本来就很短。", 30), "本来就很短。")
+        self.assertTrue(_clip("没有标点的很长一串文字" * 4, 20).endswith("…"))
+
+    def test_revision_basis_is_short_and_shows_change(self):
+        import re
+        from build_rewrites import basis_comment
+        text = basis_comment({
+            "req_name": "跨章事实卡一致性·耕地面积", "fix": "revise",
+            "revision": {"before": "100", "after": "127", "basis": {
+                "type": "fact_majority", "fact": "耕地面积", "unit": "万亩",
+                "majority": 127.0, "majority_count": 4, "total": 5,
+                "clusters": [{"value": 127.0, "count": 4}, {"value": 100.0, "count": 1}],
+            }},
+        })
+        self.assertIn("修订：100 → 127（请核对后接受或拒绝）", text)
+        self.assertIn("依据：文中127万亩4处、100万亩1处。", text)
+        self.assertIn("口径或单位不同请拒绝本修订", text)
+        self.assertTrue(text.endswith("详情见校审报告。"))
+        for bad in ("原文片段", "数据核对", "取值分布", "说明：", "P0"):
+            self.assertNotIn(bad, text)
+        self.assertLess(len(text), 180)
+
+        text = basis_comment({
+            "req_name": "排涝模数复核", "fix": "revise",
+            "revision": {"before": "0.33", "after": "0.24", "basis": {
+                "type": "calc", "rule_name": "排涝模数复核", "formula": "q = Q / A",
+                "inputs": [{"name": "排涝面积A", "value": 21.0, "unit": "km2", "loc": "P0235"}],
+                "stated": 0.33, "expected": 0.2381, "unit": "m3/s/km2",
+                "tolerance": 0.005, "subject": "姚家湖",
+            }},
+        })
+        self.assertIn("修订：0.33 → 0.24（请核对后接受或拒绝）", text)
+        self.assertIn("依据：按「排涝模数复核」公式 q = Q / A，姚家湖 复算 0.2381m3/s/km2", text)
+        self.assertIn("原写 0.33m3/s/km2，容差 ±0.005", text)
+        self.assertIn("输入取数或口径不同请拒绝本修订", text)
+        self.assertNotIn("输入：", text)
+        self.assertNotIn("公式：", text)
+        self.assertFalse(re.search(r"[PT]\d{3,4}", text))
+        self.assertTrue(text.endswith("详情见校审报告。"))
+
+
+class CommentBriefsTests(unittest.TestCase):
+    """S7 批注提要：--prepare 出任务书与输入，--collect 校验后写 writeback/comment_briefs.json。"""
+
+    def setUp(self):
+        self.base = SELFTEST / "comment_briefs"
+        if self.base.exists():
+            shutil.rmtree(self.base)
+        (self.base / "tasks" / "out").mkdir(parents=True)
+        issues = [
+            {"id": "I0001", "req_name": "深度语义审查", "sev": "B", "loc": ["P0003"],
+             "quote": "进水口平台顶高程为36.60m。", "detail": "同部位为36.00m。",
+             "suggest": "核实并改为36.00m。", "fix": "comment", "source": "semantic"},
+            {"id": "I0002", "req_name": "跨章事实卡一致性·正常蓄水位", "sev": "B",
+             "loc": ["P0008"], "quote": "正常蓄水位26.50m", "detail": "出现2种取值",
+             "suggest": "核实统一。", "fix": "comment", "source": "facts"},
+        ]
+        (self.base / "issues.json").write_text(json.dumps(issues, ensure_ascii=False), encoding="utf-8")
+
+    def test_prepare_then_collect_and_attach_uses_briefs(self):
+        p = run_py([ROOT / "scripts/writeback/comment_briefs.py", "--run", self.base, "--prepare"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.base / "tasks" / "S7-comment-brief.md").exists())
+        inp = json.loads((self.base / "tasks" / "S7-comment-brief.input.json").read_text(encoding="utf-8"))
+        self.assertEqual([x["id"] for x in inp], ["I0001", "I0002"])
+        # 超长提要应被拦下
+        bad = [{"id": "I0001", "title": "题" * 30, "advice": "改"}]
+        (self.base / "tasks" / "out" / "S7-comment-brief.json").write_text(
+            json.dumps(bad, ensure_ascii=False), encoding="utf-8")
+        p = run_py([ROOT / "scripts/writeback/comment_briefs.py", "--run", self.base, "--collect"])
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse((self.base / "writeback" / "comment_briefs.json").exists())
+        # 合法提要入库
+        good = [{"id": "I0001", "title": "进水口平台顶高程36.60m疑误", "advice": "同部位为36.00m，请核实改值"},
+                {"id": "I0002", "title": "正常蓄水位出现2种取值", "advice": "核实统一：26.50m与152.0m"}]
+        (self.base / "tasks" / "out" / "S7-comment-brief.json").write_text(
+            json.dumps(good, ensure_ascii=False), encoding="utf-8")
+        p = run_py([ROOT / "scripts/writeback/comment_briefs.py", "--run", self.base, "--collect"])
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        saved = json.loads((self.base / "writeback" / "comment_briefs.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["briefs"]["I0001"]["title"], "进水口平台顶高程36.60m疑误")
+        self.assertEqual(saved["briefs"]["I0001"]["loc"], ["P0003"])
 
 
 class SemanticCollectorReviewTests(unittest.TestCase):

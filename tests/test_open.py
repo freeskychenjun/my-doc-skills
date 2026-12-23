@@ -11,6 +11,7 @@ import sys
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "_run" / "_selftest" / "open"
@@ -153,6 +154,57 @@ class DocToolsTests(unittest.TestCase):
         res = dt.tool_table(self.R, "T001", 1, 1)
         self.assertEqual((res["rows"], res["more_from"], len(res["grid"])), ("1–1", 2, 1))
         self.assertEqual(dt.tool_table(self.R, "T001", 60)["grid"], [["项目", "数值"], ["总库容", "366万m³"], ["坝高", "16.2m"]])
+
+    def test_task_ids_are_not_lines_no_budget_no_deadline(self):
+        # S4/S5/S6 的 worker 拿任务 id 当 line：只记轨迹，不占速审读者的步数预算，也不受截止时刻约束
+        write(self.rundir / "open/budget.json", {"max_steps": 1})
+        (self.rundir / "open/trace.jsonl").unlink(missing_ok=True)
+        cmd = [sys.executable, "-X", "utf8", str(ROOT / "scripts/open/doctools.py"), "--run", str(self.rundir)]
+
+        def tool(*args):
+            return json.loads(subprocess.run(cmd + list(args), capture_output=True, text=True, encoding="utf-8").stdout)
+
+        outs = [tool("--line", "S4-deep-G01", "read", "P0002", "P0002") for _ in range(3)]
+        self.assertTrue(all("error" not in o for o in outs), outs)
+        self.assertEqual(dt.read_trace(self.rundir)[-1]["hit"], ["P0002"])
+        past = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
+        write(self.rundir / "open/deadline.json", {"S6-verify-b02": past, "L01": past})
+        self.assertNotIn("error", tool("--line", "S6-verify-b02", "search", "库容"))
+        self.assertEqual(tool("--line", "L01", "search", "库容")["error"], "time_up")     # 读者照旧受限
+
+    def test_table_by_number_refs_and_compact_output(self):
+        res = dt.tool_table_by_num(self.R, "2.1")
+        self.assertEqual([t["loc"] for t in res["tables"]], ["T001"])
+        self.assertIn("error", dt.tool_table_by_num(self.R, "9.9"))                      # 没有这张表：报错，不猜
+        res = dt.tool_refs(["防洪", "标准"])
+        self.assertGreater(res["n"], 0)
+        self.assertTrue(all(r["code"] and r["name"] for r in res["hits"]))
+        self.assertEqual(res["hits"], sorted(res["hits"], key=lambda x: (x["kind"], x["code"])))
+        cmd = [sys.executable, "-X", "utf8", str(ROOT / "scripts/open/doctools.py"), "--run", str(self.rundir),
+               "--line", "S6-verify-b01", "--compact"]
+
+        def run(*args):
+            return subprocess.run(cmd + list(args), capture_output=True, text=True, encoding="utf-8").stdout
+
+        out = run("table", "2.1")
+        self.assertNotIn("\n  ", out)                                                      # 一行 JSON
+        self.assertEqual(json.loads(out)["tables"][0]["loc"], "T001")
+        refs = json.loads(run("refs", "GB", "防洪"))
+        self.assertGreater(refs["n"], 0)
+        self.assertTrue(all(r["code"].startswith("GB") for r in refs["hits"]))
+        self.assertEqual(dt.read_trace(self.rundir)[-1]["hit"], [h["code"] for h in refs["hits"]][:12])   # 命中记编号
+
+    def test_caption_inside_the_table_is_used_for_labels_and_lookup_by_number(self):
+        # 表题写在表格首行时抽取会挂错题名：任务书里的表标签、table 命令、按表号找表都以首行为准
+        rundir = make_run(BASE / "tools_caption")
+        doc = load(rundir / "extract" / "doc.json")
+        doc["tables"][0].update({"caption": "上一张表的题名", "caption_num": "3.7.3",
+                                 "grid": [["表2.1 特性表", ""], ["项目", "数值"], ["总库容", "366万m³"]]})
+        write(rundir / "extract" / "doc.json", doc)
+        R = dt.Run(rundir)
+        self.assertEqual((R.by_tid["T001"]["caption_num"], R.by_tid["T001"]["caption"]), ("2.1", "表2.1 特性表"))
+        self.assertEqual([t["loc"] for t in dt.tool_table_by_num(R, "2.1")["tables"]], ["T001"])
+        self.assertIn("[T001 表2.1 特性表]", dt.render_block(R, ["P0006", "P0007", "P0008"]))
 
     def test_coverage_units_give_each_paragraph_one_reader(self):
         # 瓦埠湖实测：按“每章一条线”，父章和子章各读一遍同一段落，89 个章会派出近 90 条线
@@ -837,6 +889,81 @@ class FastTierTests(unittest.TestCase):
         write(rundir / "open/deadline.json", {"L01": (datetime.now() + timedelta(minutes=5)).isoformat(timespec="seconds")})
         self.assertNotIn("error", tool("--line", "L01", "search", "库容"))
 
+    def test_deadline_starts_when_the_reader_is_claimed_not_when_the_book_is_written(self):
+        # 读者经派单板派发时任务书早就写好了，排队可以很久（深度档要排在 S4 后面）。截止时刻从发线起算的话，
+        # 轮到读者开工时多半已经过期，工具一步都执行不了
+        rundir = make_run(BASE / "fast_arm", tier="fast")
+        H = s8_host.Host(rundir)
+        H.prepare()
+        lines = H.launch_fast(1)
+        stale = (datetime.now() - timedelta(minutes=40)).isoformat(timespec="seconds")
+        lw = load(rundir / "open/lines_wave1.json")
+        for ln in lw["lines"]:
+            ln["deadline"] = stale
+        write(rundir / "open/lines_wave1.json", lw)
+        write(rundir / "open/deadline.json", {ln["line_id"]: stale for ln in lines})
+        (rundir / "tasks/S8-line-L01.md").write_text("时间：到 00:00 为止。", encoding="utf-8")
+        t0 = datetime.now()
+        out = H.arm_deadline(["L01"])
+        self.assertEqual(list(out), ["L01"])
+        self.assertLess(abs((datetime.fromisoformat(out["L01"]) - t0).total_seconds() - 22 * 60), 5)
+        self.assertEqual(load(rundir / "open/deadline.json")["L01"], out["L01"])
+        self.assertEqual(load(rundir / "open/lines_wave1.json")["lines"][0]["deadline"], out["L01"])
+        book = (rundir / "tasks/S8-line-L01.md").read_text(encoding="utf-8")
+        self.assertIn(f"到 {out['L01'][11:16]} 为止", book)
+        self.assertNotIn("00:00", book)
+        self.assertEqual(sum(1 for e in dt.read_trace(rundir) if e.get("event") == "start"), 1)   # 不重复登记开工
+        write(rundir / "tasks/out/S8-line-L01.json", {"line_id": "L01", "outcome": "none", "findings": []})
+        self.assertEqual(H.arm_deadline(["L01"]), {})                            # 已交卷的线不动
+
+    def test_s4_candidates_go_into_reader_books_and_resolve_as_duplicates(self):
+        # 深度档的速审读者发线晚于 S4：S4 已报的候选列给读者（进贤实测不列的话重复率 0.857）；
+        # 读者仍报了的挂到回收后的条目上作补充，不新开条目
+        rundir = make_run(BASE / "fast_s4", tier="fast", mode="deep", writeback=True)
+        write(rundir / "tasks/out/S4-alpha.json", {"task_id": "S4-alpha", "candidates": [
+            {"candidate_key": "S4-alpha#0", "sev": "B", "loc": "P0002, P0003", "quote": "水库总库容366万m³",
+             "detail": "库容与特性表口径不一致", "confidence": 0.9},
+            {"candidate_key": "S4-alpha#1", "sev": "C", "loc": "P0009", "quote": "结语", "detail": "别处的候选", "confidence": 0.9}]})
+        write(rundir / "tasks/squad/board.json", {"schema": "dr-dr/squad-board@1", "tasks": {
+            "S4-alpha": {"id": "S4-alpha", "stage": "S4", "state": "complete", "output": "tasks/out/S4-alpha.json"},
+            "S4-beta": {"id": "S4-beta", "stage": "S4", "state": "running", "output": "tasks/out/S4-beta.json"}}})
+        H = s8_host.Host(rundir)
+        H.prepare()
+        H.launch_fast(1)
+        book = (rundir / "tasks/S8-line-L01.md").read_text(encoding="utf-8")
+        self.assertIn("- B P0002,P0003（S4-alpha#0）：库容与特性表口径不一致", book)
+        self.assertIn("- C P0009（S4-alpha#1）：别处的候选", book)
+        self.assertNotIn("{{S4_SECTION}}", book)
+        finding = {"kind": "原文错误", "consequence": "中", "confidence": "强", "statement": "库容口径不一致",
+                   "loc": ["P0002"], "quotes": [{"loc": "P0002", "text": "水库总库容366万m³"}], "disposition": "verify",
+                   "problem": "P0002 的总库容与特性表口径不一致", "what": "核实以哪个口径为准",
+                   "where": "对照特性表 T001", "why": "两处口径不同", "then": "统一后注明口径"}
+        write(rundir / "tasks/out/S8-line-L01.json", {"line_id": "L01", "outcome": "finding", "findings": [finding]})
+        self.assertEqual(H.auto_fast(), 0)
+        _summary, findings, kept = H.summarize()
+        self.assertEqual(findings[0]["dup_of_phase1"], ["I0001", "S4-alpha#0"])      # 一期条目 + S4 候选
+        issues = load(rundir / "issues.json")
+        self.assertFalse(any(it.get("source") == "open" for it in issues))
+        self.assertEqual([it["id"] for it in issues if it.get("open_supplements")], ["I0001"])
+        issues.append({"id": "I0002", "pkg": "core", "sev": "B", "evi": "E4", "loc": ["P0002", "P0003"],
+                       "quote": "水库总库容366万m³", "detail": "库容与特性表口径不一致", "suggest": "核实",
+                       "fix": "comment", "source": "semantic", "semantic": {"candidate_key": "S4-alpha#0"}})
+        write(rundir / "issues.json", issues)
+        H.writeback(kept)                                   # 候选回收之后再写回：按 candidate_key 对回，挂作补充
+        self.assertEqual([it["id"] for it in load(rundir / "issues.json") if it.get("open_supplements")],
+                         ["I0001", "I0002"])
+
+    def test_stage_prepare_does_not_launch_readers(self):
+        rundir = make_run(BASE / "fast_prepare", tier="fast")
+        buf = io.StringIO()
+        with mock.patch("sys.argv", ["s8_host.py", "--run", str(rundir), "--stage", "prepare"]), \
+                contextlib.redirect_stdout(buf):
+            rc = s8_host.main()
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertTrue((rundir / "open/scope.json").exists())
+        self.assertFalse((rundir / "open/lines_wave1.json").exists())
+        self.assertEqual(list((rundir / "tasks").glob("S8-line-*")), [])
+
     def test_reader_dispositions_pass_the_same_guards(self):
         rundir = make_run(BASE / "fast_dispose", texts=DISP_TEXT, tier="fast")
         self.assertEqual(host(rundir), 0)
@@ -1008,11 +1135,12 @@ class FastTierTests(unittest.TestCase):
 
 def open_args(**kw):
     import types
-    return types.SimpleNamespace(**{"open": "auto", "mode": "deep", "open_tier": "auto", **kw})
+    return types.SimpleNamespace(**{"open": "auto", "mode": "deep", "open_tier": "auto",
+                                    "open_writeback": "auto", **kw})
 
 
 class OpenDefaultTests(unittest.TestCase):
-    """S8 默认关：两份样例的与一期重复率溪山 0.477、瓦埠湖 0.571，方案 §15.14 的止损条件没让开放层进默认。"""
+    """2026-12-22 起 S8 默认开并在启动时选档，开放发现默认写回 Word 批注；显式 no 可关。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1021,30 +1149,172 @@ class OpenDefaultTests(unittest.TestCase):
         cls.cli = importlib.util.module_from_spec(spec)      # 别叫 run：会盖掉 TestCase.run
         spec.loader.exec_module(cls.cli)
 
-    def test_off_by_default_in_both_modes_unless_asked(self):
+    def test_on_by_default_in_both_modes_unless_asked(self):
         run = self.cli
-        self.assertFalse(run.resolve_open(open_args(), interactive=False))                 # 深度模式也默认关
-        self.assertFalse(run.resolve_open(open_args(mode="fast"), interactive=False))
+        self.assertTrue(run.resolve_open(open_args(), interactive=False))                  # 深度模式也默认开
+        self.assertTrue(run.resolve_open(open_args(mode="fast"), interactive=False))
         self.assertTrue(run.resolve_open(open_args(open="yes"), interactive=False))        # 显式开
         self.assertFalse(run.resolve_open(open_args(open="no", mode="deep"), interactive=False))
+        # 开放发现默认写入 Word；--open no 时永不写；显式开关照旧生效
+        self.assertTrue(run.resolve_open_writeback(open_args(), open_on=True, interactive=False))
+        self.assertFalse(run.resolve_open_writeback(open_args(), open_on=False, interactive=False))
+        self.assertFalse(run.resolve_open_writeback(open_args(open_writeback="no"), open_on=True, interactive=False))
+        self.assertTrue(run.resolve_open_writeback(open_args(open_writeback="yes"), open_on=True, interactive=False))
+        self.assertFalse(run.resolve_open_writeback(open_args(open_writeback="yes"), open_on=False, interactive=False))
 
-    def test_default_tier_is_fast_unless_full_or_deep_is_asked(self):
-        # 2026-12-20 定 30 分钟、2026-12-21 放宽到 1 小时：开放审查开了就是速审档；完整档、深度档要显式要
+    def test_tier_chosen_at_startup_and_explicit_flag_wins(self):
+        # 开放审查默认开，但档位在交互启动时必须由用户选；非交互 / --yes 未指定时回退速审档
         run = self.cli
         self.assertEqual(run.resolve_open_tier(open_args()), "fast")
         self.assertEqual(run.resolve_open_tier(open_args(open_tier="full", mode="deep")), "standard")    # full 即原来的标准档
         self.assertEqual(run.resolve_open_tier(open_args(open_tier="standard", mode="deep")), "standard")
         self.assertEqual(run.resolve_open_tier(open_args(open_tier="deep", mode="fast")), "deep")
         self.assertEqual(run.resolve_open_tier(open_args(open_tier="fast", mode="deep")), "fast")
+        self.assertIn("1 小时", run.OPEN_TIER_ASK)
+        self.assertIn("未经独立复核", run.OPEN_TIER_ASK)            # 选档时把代价写清
+        self.assertIn("约 8 小时", run.OPEN_TIER_ASK)
+        self.assertIn("约 12 小时", run.OPEN_TIER_ASK)
+        with mock.patch("builtins.input", side_effect=["2"]) as inp:
+            self.assertEqual(run.resolve_open_tier(open_args(), interactive=True), "standard")
+        self.assertEqual(inp.call_args.args[0], run.OPEN_TIER_ASK)
+        out = io.StringIO()
+        with mock.patch("builtins.input", side_effect=["x", "3"]):
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(run.ask_open_tier(), "deep")
+        self.assertIn("请输入 1、2 或 3", out.getvalue())
+        with mock.patch("builtins.input", return_value=""):
+            self.assertEqual(run.ask_open_tier(), "fast")
+        with mock.patch("builtins.input", side_effect=EOFError):
+            self.assertEqual(run.ask_open_tier(), "fast")
+        with mock.patch("builtins.input", side_effect=AssertionError("显式档位不应再问")):
+            self.assertEqual(run.resolve_open_tier(open_args(open_tier="deep"), interactive=True), "deep")
         self.assertIn("约 8 小时", run.OPEN_TIER_NOTE["standard"])                        # 选的那一刻就说清代价
 
     def test_interactive_question_states_the_cost(self):
         seen = []
-        self.cli.ask = lambda prompt, default: seen.append(prompt) or False
-        self.assertFalse(self.cli.resolve_open(open_args(), interactive=True))
-        self.assertIn("1 小时", seen[0])
-        self.assertIn("未经独立复核", seen[0])
-        self.assertIn("1 小时", self.cli.OPEN_TIER_NOTE["fast"])
+        orig_ask = self.cli.ask
+
+        def fake_ask(prompt, default):
+            seen.append((prompt, default))
+            return default
+
+        self.cli.ask = fake_ask
+        try:
+            self.assertTrue(self.cli.resolve_open(open_args(), interactive=True))
+            self.assertTrue(self.cli.resolve_open_writeback(open_args(), open_on=True, interactive=True))
+        finally:
+            self.cli.ask = orig_ask
+        self.assertIn("下一步选档位", seen[0][0])
+        self.assertIn("1 小时", self.cli.OPEN_TIER_ASK)
+        self.assertIn("未经独立复核", self.cli.OPEN_TIER_ASK)
+        self.assertTrue(seen[0][1])          # 开放审查：交互默认是
+        self.assertTrue(seen[1][1])          # 写回批注：交互默认是
+
+
+def startup_args(**kw):
+    import types
+    return types.SimpleNamespace(**{"polish": "auto", "strong_articles": "auto", **kw})
+
+
+class PolishStartupDefaultTests(unittest.TestCase):
+    """2026-12-23：逐段润色默认开（--polish no 可关）；强条默认否，交互时必须询问。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dr_run_cli_polish", ROOT / "scripts" / "run.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    def test_polish_is_on_by_default(self):
+        run = self.cli
+        self.assertTrue(run.resolve_polish(startup_args(), interactive=False))             # 非交互 / --yes 默认开
+        self.assertTrue(run.resolve_polish(startup_args(polish="yes"), interactive=False))
+        self.assertFalse(run.resolve_polish(startup_args(polish="no"), interactive=False))  # 显式关
+        with mock.patch("builtins.input", return_value="") as inp:                          # 交互确认默认是
+            self.assertTrue(run.resolve_polish(startup_args(), interactive=True))
+        self.assertEqual(inp.call_args.args[0], "1. 是否启用逐段润色（两遍改写+仲裁+查证）？ [Y/n] ：")
+        with mock.patch("builtins.input", return_value="n"):
+            self.assertFalse(run.resolve_polish(startup_args(), interactive=True))
+        with mock.patch("builtins.input", side_effect=AssertionError("显式开关不应再问")):
+            self.assertFalse(run.resolve_polish(startup_args(polish="no"), interactive=True))
+
+    def test_strong_articles_still_asked_and_off_by_default(self):
+        run = self.cli
+        self.assertFalse(run.resolve_strong(startup_args(), interactive=False))             # 非交互 / --yes 默认否
+        self.assertFalse(run.resolve_strong(startup_args(strong_articles="no"), interactive=False))
+        self.assertTrue(run.resolve_strong(startup_args(strong_articles="yes"), interactive=False))
+        with mock.patch("builtins.input", return_value="") as inp:                          # 交互必问，回车默认否
+            self.assertFalse(run.resolve_strong(startup_args(), interactive=True))
+        self.assertEqual(inp.call_args.args[0], "2. 是否启用强制性条文逐条对照（工作量大）？ [y/N] ：")
+        with mock.patch("builtins.input", return_value="y"):
+            self.assertTrue(run.resolve_strong(startup_args(), interactive=True))
+        with mock.patch("builtins.input", side_effect=AssertionError("显式开关不应再问")):
+            self.assertTrue(run.resolve_strong(startup_args(strong_articles="yes"), interactive=True))
+
+
+class ValidateOutS8Tests(unittest.TestCase):
+    """validate_out 要认 S8 读者产出（findings）：端到端实测里读者照着提示跑了校验，只得到“缺 candidates 数组”。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rundir = make_run(BASE / "validate_s8")
+        sys.path.insert(0, str(ROOT / "scripts" / "issues"))
+        import validate_out
+        cls.vo = validate_out
+        cls.out = cls.rundir / "tasks" / "out" / "S8-line-L01.json"
+
+    def _doc(self, text="水库总库容366万m³"):
+        return {"line_id": "L01", "outcome": "finding", "findings": [
+            {"kind": "原文错误", "consequence": "中", "confidence": "强", "statement": "库容与后文不符",
+             "loc": ["P0002"], "quotes": [{"loc": "P0002", "text": text}]}]}
+
+    def test_good_s8_findings_pass(self):
+        write(self.out, self._doc())
+        res = self.vo.check(self.rundir, self.out)
+        self.assertEqual(res["kind"], "s8line")
+        self.assertEqual(res["problems"], [])
+        self.assertEqual(res["n"], 1)
+
+    def test_bad_quote_and_missing_type_fail(self):
+        write(self.out, self._doc("原文里没有这句话"))
+        res = self.vo.check(self.rundir, self.out)
+        self.assertTrue(any("回扫" in x for x in res["problems"]))
+        d = self._doc()
+        d["findings"][0]["kind"] = "缺失"
+        d["findings"][0].pop("search_terms", None)
+        write(self.out, d)
+        res = self.vo.check(self.rundir, self.out)
+        self.assertTrue(any("search_terms" in x for x in res["problems"]))
+
+
+class S8StageOnRerunTests(unittest.TestCase):
+    """重跑 run.py 不能把上一轮 S8 并进去的开放发现冲掉：发过线之后 S8 要走 auto 收卷并单。
+
+    进贤 v2 端到端实测踩到：run.py 收尾重跑把 issues 从 49 条重建回 44 条，4 条 source=open 全丢。"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("dr_run_s8stage", ROOT / "scripts" / "run.py")
+        cls.cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.cli)
+
+    def test_fast_first_pass_prepares_only(self):
+        d = BASE / "stage_for" / "fresh"
+        shutil.rmtree(d, ignore_errors=True)
+        d.mkdir(parents=True)
+        self.assertEqual(self.cli.s8_stage_for("fast", d), "prepare")
+
+    def test_rerun_after_lines_launched_collects(self):
+        d = BASE / "stage_for" / "launched"
+        write(d / "open/lines_wave1.json", {"lines": []})
+        self.assertEqual(self.cli.s8_stage_for("fast", d), "auto")
+
+    def test_other_tiers_always_auto(self):
+        d = BASE / "stage_for" / "fresh"
+        self.assertEqual(self.cli.s8_stage_for("deep", d), "auto")
+        self.assertEqual(self.cli.s8_stage_for("standard", d), "auto")
 
 
 if __name__ == "__main__":

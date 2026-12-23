@@ -308,5 +308,84 @@ class ReservoirPackageTests(unittest.TestCase):
         self.assertNotIn("reservoir", run.recommend_packages(Path("某排涝站工程规划报告.docx")))
 
 
+class ReservoirObjectScopeTests(unittest.TestCase):
+    """水库包按对象名绑定（object_bind）：多水库报告不把各水库的特征值池成假冲突；集雨面积覆盖多种写法。"""
+
+    def doc(self, paras):
+        # paras: [(text, section)]；section 用来验证段落没点名时的归属回退
+        return {"paragraphs": [
+            {"pid": f"P{i:04d}", "ix": i, "kind": "body", "text": t, "section": sec}
+            for i, (t, sec) in enumerate(paras)
+        ], "tables": []}
+
+    PARAS = [
+        ("七星水库位于信江支流丰溪河十五都港上游，是一座中型水库，坝址控制流域面积219km2。"
+         "水库死水位310m，相应库容1962万m3；正常蓄水位339.50m，相应库容9528万m3；设计洪水位（P=1%）339.8m。"
+         "总库容9993万m3。", "梯级电站工程简介 / 梯级电站基本情况"),
+        ("条铺水库位于上饶市广丰区铜钹山镇条铺林场，坝址以上流域面积285.6km2。"
+         "水库正常蓄水位为242.5m，死水位为234.5m，校核洪水位242.95m，相应总库容429万m3。",
+         "梯级电站工程简介 / 梯级电站基本情况"),
+        ("军潭水库为年调节中型水库，坝址以上控制流域面积350km2，水库正常蓄水位218.15m，"
+         "死水位188.15m，总库容4627万m3。军潭水库将承接七星水库的调节流量。",
+         "梯级电站工程简介 / 梯级电站基本情况"),
+        ("洪水入库后，库水位将逐渐上升；当库水位高于正常蓄水位 339.50m 时，水库开始泄洪：",
+         "梯级电站工程简介 / 水库调度规程 / 七星水库 / 防洪调度"),
+        ("洪水入库后，库水位将逐渐上升；当库水位高于正常蓄水位 218.15m 时，水库开始泄洪：",
+         "梯级电站工程简介 / 水库调度规程 / 军潭水库 / 防洪调度"),
+        ("十五都港流域面积376km2，其中省外部分面积为120.8km2。",
+         "梯级电站工程简介 / 流域概况"),
+    ]
+
+    def mentions(self, key, area, paras=None):
+        spec = facts_mod.load_spec("reservoir")
+        spec["_area"] = area
+        return facts_mod.extract_mentions(self.doc(paras or self.PARAS), spec)[key]
+
+    def test_multi_reservoir_not_pooled_into_false_conflicts(self):
+        spec = facts_mod.load_spec("reservoir")
+        spec["_area"] = "七星水库"
+        m = facts_mod.extract_mentions(self.doc(self.PARAS), spec)
+        # 总库容/死水位/集雨面积只取七星水库自己的值（条铺、军潭的句子不进来）
+        self.assertEqual([(x["loc"], x["nvalue"]) for x in m["总库容"]], [("P0000", 9993.0)])
+        self.assertEqual([(x["loc"], x["nvalue"]) for x in m["死水位"]], [("P0000", 310.0)])
+        self.assertEqual([(x["loc"], x["nvalue"]) for x in m["集雨面积"]], [("P0000", 219.0)])
+        # 正常蓄水位：P0000 点名七星 + P0003 靠 section 归到七星；军潭的 218.15 与条铺的 242.5 不进
+        self.assertEqual(sorted((x["loc"], x["nvalue"]) for x in m["正常蓄水位"]),
+                         [("P0000", 339.5), ("P0003", 339.5)])
+        # 设计洪水位允许“设计洪水位（P=1%）339.8m”写法
+        self.assertEqual([(x["loc"], x["nvalue"]) for x in m["设计洪水位"]], [("P0000", 339.8)])
+        facts, conflicts = facts_mod.build_facts(m, spec)
+        self.assertEqual(conflicts, [])
+        by = {f["key"]: f for f in facts}
+        self.assertEqual(by["总库容"]["status"], "single")
+        self.assertEqual(by["正常蓄水位"]["status"], "consistent")
+
+    def test_switch_area_follows_the_object(self):
+        m = self.mentions("总库容", "军潭水库")
+        self.assertEqual([(x["loc"], x["nvalue"]) for x in m], [("P0002", 4627.0)])
+        m2 = self.mentions("正常蓄水位", "军潭水库")
+        # P0004 靠 section 归军潭；P0003 归七星、P0001 属条铺，均被排除
+        self.assertEqual(sorted(x["loc"] for x in m2), ["P0002", "P0004"])
+        self.assertNotIn(339.5, [x["nvalue"] for x in m2])
+
+    def test_area_absent_from_doc_keeps_legacy_behaviour(self):
+        # 默认“两湖”在报告里没出现：不过滤，旧单水库口径不变
+        self.assertEqual(len(self.mentions("总库容", "两湖")), 3)
+        spec = facts_mod.load_spec("reservoir")
+        spec["_area"] = "两湖"
+        facts, conflicts = facts_mod.build_facts(
+            facts_mod.extract_mentions(self.doc(self.PARAS), spec), spec)
+        self.assertTrue(conflicts)
+
+    def test_catchment_area_aliases(self):
+        paras = [
+            ("溪山水库位于临川区，坝址以上控制集水面积4.0km2。", ""),
+            ("按集水面积4.0km2复核。", ""),
+            ("某流域面积376km2，省境流域面积120.8km2。", ""),
+        ]
+        m = self.mentions("集雨面积", "溪山水库", paras)
+        self.assertEqual([x["nvalue"] for x in m], [4.0, 4.0])
+
+
 if __name__ == "__main__":
     unittest.main()

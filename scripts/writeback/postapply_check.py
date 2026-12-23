@@ -42,6 +42,9 @@ from pathlib import Path
 from docx import Document
 from lxml import etree
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'extract'))
+from lib_docx import wt_text  # noqa: E402
+
 sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -96,7 +99,7 @@ def view_text(p, accept):
             node = node.getparent()
         if in_box:
             continue
-        txt = special[t.tag] if t.tag in special else (t.text or '')
+        txt = special[t.tag] if t.tag in special else wt_text(t)
         if accept:
             if not is_deltext and not in_del:
                 out.append(txt)

@@ -30,14 +30,12 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 ISSUES_DIR = SKILL_ROOT / "scripts" / "issues"
-if str(ISSUES_DIR) not in sys.path:
-    sys.path.insert(0, str(ISSUES_DIR))
-SUPSUB = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789")
+for _d in (ISSUES_DIR, SKILL_ROOT / "scripts"):
+    if str(_d) not in sys.path:
+        sys.path.insert(0, str(_d))
+from doc_text import doc_hay, norm_frag, table_hay
+from fact_review import audit_coverage, load_fact_notes, review_conflicts
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-
-
-def norm_frag(s):
-    return re.sub(r"\s+", "", str(s or "")).translate(SUPSUB)
 
 
 def load_json(p, default=None):
@@ -53,18 +51,6 @@ def _run(args, cwd):
     pr = subprocess.run(args, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
                         errors="replace", env=env)
     return pr.returncode, (pr.stdout or "") + (pr.stderr or "")
-
-
-def doc_hay(doc):
-    """统一文档模型的可检索正文（段落 + 表格题注 + 网格）。"""
-    parts = []
-    for p in doc.get("paragraphs", []):
-        parts.append(p.get("text") or "")
-    for t in doc.get("tables", []):
-        parts.append(t.get("caption") or "")
-        for row in t.get("grid", []) or []:
-            parts.append(" | ".join("" if c is None else str(c) for c in row))
-    return norm_frag("\n".join(parts))
 
 
 def textbox_hay(docx_path):
@@ -101,9 +87,7 @@ def check_quotes(run_dir, doc, docx_path):
                 break
             if loc in tm:
                 t = tm[loc]
-                hay = norm_frag((t.get("caption") or "\n") + "\n" + "\n".join(
-                    " | ".join("" if c is None else str(c) for c in row) for row in t.get("grid", []) or []))
-                if qn in hay:
+                if qn in table_hay(t):
                     ok, scope = True, "table"
                     break
             if loc in pm and tb and qn in tb:
@@ -317,16 +301,41 @@ def main():
             cv = validate_blocks(doc, cblocks)
             cerrs = list(cv["errors"])
             actual_max = 0
-            for f, b in zip(chfiles, cblocks):
+            for f in chfiles:
                 fs = f.stat().st_size
                 actual_max = max(actual_max, fs)
                 if fs > CH_MAX_BYTES:
                     cerrs.append(f"{f.name} 实际文件 {fs}B > {CH_MAX_BYTES}B")
-                tb = run / "tasks" / f"S4-deep-{b.get('chapter_id')}.md"
+            # 任务书按任务组出（2026-12-23 起小章并入相邻块，S4-deep-G01…）：每个章节块必须恰好属于一份 S4 任务书。
+            # 旧运行目录是一块一份（S4-deep-CHxx，索引里没有 chapters 字段），按同样口径认。
+            tindex = load_json(run / "tasks" / "index.json", {}) or {}
+            owner, books = {}, {}
+            for e in tindex.get("tasks") or []:
+                tid = str(e.get("task_id") or "")
+                if not tid.startswith("S4-deep-") or len(tid) <= len("S4-deep-"):
+                    continue
+                chs = [str(c) for c in (e.get("chapters") or [])] or [tid[len("S4-deep-"):]]
+                for c in chs:
+                    owner.setdefault(c, []).append(tid)
+                if e.get("path"):
+                    books[tid] = run / str(e["path"])
+            for b in cblocks:
+                cid = str(b.get("chapter_id"))
+                n = len(owner.get(cid) or [])
+                if n == 0:
+                    cerrs.append(f"章节块 {cid} 没有对应的 S4 任务书")
+                elif n > 1:
+                    cerrs.append(f"章节块 {cid} 同时属于 {n} 份 S4 任务书：{','.join(owner[cid])}")
+            for tid, tb in sorted(books.items()):
                 if not tb.exists():
                     cerrs.append(f"缺少任务书 {tb.name}")
-                elif tb.stat().st_size > CH_MAX_BYTES:
-                    cerrs.append(f"{tb.name} {tb.stat().st_size}B > {CH_MAX_BYTES}B")
+                else:
+                    # 任务书里内嵌了这一组的全文（2026-12-23）：中文一字三字节，按字节数卡 120KB 会把正常任务书判死。
+                    # 上限按渲染后的字符数算：正文最多 BODY_MAX_CHARS 字，另留规则、上下文与命令的篇幅。
+                    from build_taskbooks import BODY_MAX_CHARS
+                    n_chars = len(tb.read_text(encoding="utf-8-sig"))
+                    if n_chars > BODY_MAX_CHARS + 20000:
+                        cerrs.append(f"{tb.name} 共 {n_chars} 字 > {BODY_MAX_CHARS + 20000}（内嵌正文超限）")
             idx = load_json(chdir / "index.json", {}) or {}
             if not chfiles:
                 cerrs.append("未找到 tasks/chapters/CH*.json（deep 档未生成章节切片）")
@@ -345,19 +354,47 @@ def main():
             checks.append({"id": "deep_chapters", "name": "deep 档章节切分（单块≤400段且≤120KB）",
                            "status": "FAIL", "detail": f"检查失败: {type(e).__name__}: {e}"})
 
-    # 4d) 事实卡冲突必须全部落到问题单（定位在表格的冲突不丢）；命题未过回扫要有记录
+    # 4d) 事实卡冲突必须全部有去向：问题单，或经独立校验的 S4 复核撤单；
+    #     命题未过回扫要有记录。复核直接从 doc 与 tasks/out 重算，不信缓存结果。
     stats = load_json(run / "issues_stats.json", {}) or {}
     if "hydro" in (cfg.get("packages") or ["core", "hydro"]):
         _dropped = stats.get("fact_conflicts_dropped") or []
         _unverified = stats.get("calc_unverified") or []
-        _nconf = stats.get("fact_conflicts")
+        conflicts = load_json(run / "facts" / "fact_conflicts.json", []) or []
+        review = {"decisions": {}}
+        coverage = {"conflicts": len(conflicts), "facts_issues": 0, "missing": [], "inconsistent": []}
+        review_error = ""
+        try:
+            notes = load_fact_notes(run / "tasks" / "out")
+            review = review_conflicts(notes, conflicts, doc)
+            coverage = audit_coverage(conflicts, issues or [], review)
+        except Exception as e:
+            review_error = f"{type(e).__name__}: {e}"
         _nf = sum(1 for it in (issues or []) if it.get("source") == "facts")
-        _okc = (not _dropped) and (_nconf is None or _nf >= _nconf)
-        checks.append({"id": "facts_conflicts", "name": "事实卡冲突全部落到问题单（定位在表格的冲突不丢）",
+        _clear = review.get("clearances") or []
+        _ann = review.get("annotations") or []
+        _nclr = sum(int(c.get("removed_count") or 0) for c in _clear)
+        if not _nclr:
+            # semantic_collect 之后 issues 里已无 facts 条目；撤单条数取本次构建审计的统计
+            _nclr = int((stats.get("fact_review") or {}).get("cleared_issues") or 0)
+        _okc = (not _dropped) and (not review_error) and (not coverage.get("missing"))\
+            and (not coverage.get("inconsistent"))
+        checks.append({"id": "facts_conflicts",
+                       "name": "事实卡冲突全部有去向（问题单或经校验的 S4 复核撤单）",
                        "status": "PASS" if _okc else "FAIL",
-                       "detail": f"冲突 {_nconf} 个 → 问题单 facts {_nf} 条；丢弃 {len(_dropped)}；"
-                                 f"计算命题未过回扫 {len(_unverified)} 条",
-                       "dropped": _dropped[:10], "calc_unverified": _unverified[:10]})
+                       "detail": f"冲突 {len(conflicts)} 个 → 问题单 facts {_nf} 条；"
+                                 f"S4 复核撤单 {len(_clear)} 个冲突 / {_nclr} 条问题；"
+                                 f"复核后仍批注 {len(_ann)} 个；未采用备注 {len(review.get('invalid') or [])} 条；"
+                                 f"缺失去向 {len(coverage.get('missing') or [])}；矛盾 {len(coverage.get('inconsistent') or [])}；"
+                                 f"丢弃 {len(_dropped)}；计算命题未过回扫 {len(_unverified)} 条"
+                                 + (f"；复核重算异常 {review_error}" if review_error else ""),
+                       "dropped": _dropped[:10], "calc_unverified": _unverified[:10],
+                       "cleared_keys": [c.get("key") for c in _clear],
+                       "annotated_keys": [c.get("key") for c in _ann],
+                       "review_invalid": (review.get("invalid") or [])[:10],
+                       "missing_coverage": (coverage.get("missing") or [])[:10],
+                       "inconsistent_coverage": (coverage.get("inconsistent") or [])[:10],
+                       "review_error": review_error or None})
 
     # 4e) 任务书是声明的交付物
     _tidx = load_json(run / "tasks" / "index.json")

@@ -35,7 +35,7 @@ python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两�
   --out _run/anhui-deep-rework --yes --mode deep --strong-articles yes `
   --golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json
 
-# 一份全新报告：交互确认三项；或加 --yes 用默认（默认不润色、不强条、按内容推荐包）
+# 一份全新报告：交互确认（逐段润色默认开、强条询问默认否、开放审查默认开并选档，过了复核的发现默认写批注）；或加 --yes 用默认（开逐段润色、不强条、自动推荐包、开开放审查并写回；未指定 --open-tier 时用速审档）
 python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 ```
 
@@ -50,8 +50,8 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 | `docx`（位置参数） | 必填 | 待审报告 `.docx`；只读 |
 | `--out` | `_run/<文档名>` | 运行目录；建议始终放 `_run/` 下 |
 | `--yes/-y` | false | 接受默认或显式选择，不交互确认 |
-| `--polish {auto,no,yes}` | no | 是否执行逐段润色阶段（见 §4.6）；`auto` 默认否，只有显式 `yes` 才执行 |
-| `--strong-articles {auto,no,yes}` | no | 是否生成 11 条强制条文对照任务书（需 hydro 包；只生成任务，不自动判） |
+| `--polish {auto,no,yes}` | auto（即开） | 是否执行逐段润色阶段（见 §4.6）；2026-12-23 起默认开：交互时确认默认是，非交互 / `--yes` 取是，`--polish no` 才关闭 |
+| `--strong-articles {auto,no,yes}` | no | 是否生成 11 条强制条文对照任务书（需 hydro 包；只生成任务，不自动判）；交互时必问，默认否 |
 | `--packages` | 自动推荐 | `core` 必有；认 `core,hydro,reservoir`（水库包：文件名含水库/大坝，或正文“水库”≥15 次且不少于“排涝”的两倍时自动加），未知包报错 |
 | `--area` | `两湖` | 事实卡绑定的对象名，替换字段作用域里的 `{area}`；换报告须给（如 `--area 瓦埠湖`），否则 hydro 数值字段多数“未提及” |
 | `--mode {fast,deep}` | fast | fast=旧证据切片；deep=按二/三级标题切整章（≤400 段且≤120KB）并逐块生成 S4 任务书 |
@@ -60,15 +60,15 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 | `--allow <csv>` | 空 | 显式覆盖产物回归豁免，只可对已评审的预期差异使用 |
 | `--deep-baseline <json>` | golden 下的 `deep_snapshot.json`（如存在） | 事实卡/计算快照比对基线 |
 | `--semantic-collect` | false | 回收 `<out>/tasks/out/*.json` 的 S4/S5/S6 提案（见 §4.4）；不加则只生成任务书 |
-| `--open {auto,no,yes}` | auto | 开放审查层（S8，§12–§14）。默认关，`--open yes` 才开；`auto` 交互时询问，非交互取否。两份样例后没有进默认（见 §14） |
-| `--open-writeback {auto,no,yes}` | auto | 开放审查过了复核的发现是否写入 Word 批注（`source=open`，`evi=E4`，只批注）；默认只进报告 |
-| `--open-tier {auto,standard,deep}` | auto | 开放审查档位（方案 §15.13）：`standard` 三路+调查+复核，线一次发完（默认）；`deep` 第一波只发 60%，再加第二波与高后果第二复核者，要显式指定 |
+| `--open {auto,no,yes}` | auto（开） | 开放审查层（S8，§12–§14、§20）。2026-12-22 起**默认开启**；`auto` 交互问时默认是，选是后再选档；非交互或 `--yes` 也取是；`--open no` 关闭 |
+| `--open-writeback {auto,no,yes}` | auto（开） | 开放审查过了复核的发现是否写入 Word 批注（`source=open`，`evi=E4`，只批注）。2026-12-22 起默认写；`--open-writeback no` 只进报告，`--open no` 时不写 |
+| `--open-tier {auto,fast,full,standard,deep}` | auto | 开放审查档位：`auto` 交互时选档（1 速审 / 2 完整 / 3 深度，回车速审），非交互或 `--yes` 未指定时回退 `fast`；`fast` 速审档（约 1 小时）、`full`/`standard` 完整档（约 8 小时）、`deep` 深度档（约 12 小时） |
 | `--no-writeback` | false | 调试：不生成 Word |
 | `--skip-gate` | false | 调试：不执行门禁 |
 
 ### 2.2 启动确认（方案 §4）
 
-开始时确认三项并写入 `run_config.json`/`run.log`：① 逐段润色？默认否；② 强制性条文逐条对照？默认否（只加任务书，不自动判）；③ 检查包？默认 `core` + 按内容推荐 `hydro`。
+开始时确认并写入 `run_config.json`/`run.log`：① 逐段润色？默认是（2026-12-23 起；交互可回 n 关闭）；② 强制性条文逐条对照？交互时必问，默认否（只加任务书，不自动判）；③ 检查包？默认 `core` + 按内容推荐 `hydro`/`reservoir`；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审），再追问是否把过了复核的发现写入 Word 批注，默认是。全部默认可用 `--yes` 接受（逐段润色开、强条否；没有交互选档，未指定 `--open-tier` 时用速审档）。
 
 `--polish yes` 现在会真正执行本目录的 `polish_stage`（§4.6），不是只登记开关。若要让模型做语义级两遍改写，把对应片段/仲裁/查证结果放到 `<out>/polish/` 的约定位置后重跑 `run.py`；脚本本身不调用任何 LLM。
 
@@ -89,13 +89,13 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
 | `supplements.json` | 低置信补充建议：两遍复核一致且查证通过、只差置信度；不进问题单、不写批注，报告单列一节 |
 | `polish/polish_status.json`、`polish_summary.json`、`polish/final.json` | 润色阶段状态、来源、改动段数与最终文本 |
 | `writeback/rewrites.json`、`tracked_stage.docx` | 写回计划（issue 修订 + 润色改动 `POL-*`）与中间稿 |
-| `<报告名>-校审修订.docx` | 最终 Word：接受修订=新文本，拒绝修订=严格还原源文本；所有问题均有批注 |
+| `<报告名>-校审修订.docx` | 最终 Word：接受修订=新文本，拒绝修订=严格还原源文本；所有问题均有批注。**批注只留两行**（`scripts/writeback/comment_format.py`）：`【等级】要点`（≤22字，加粗）+ `建议：动作`（≤24字），不写“详情见校审报告”。S7 批注提要（`scripts/writeback/comment_briefs.py` + `templates/prompts/s7_comment_brief.md`）优先：`--prepare` 出任务书、`--collect` 校验进 `writeback/comment_briefs.json`；缺失时确定性压缩兜底。不复述引文、不列位置/证据等级/复核过程，不暴露内部编号、检查包或段落号。乐平复测 32 条实测：平均 506.7 字 → **39.7 字**（-92%），最长 49 字，32 条均逐条锚定原文 |
 | `writeback/verify_report.json` | 独立重开成品的检查（接受/拒绝视图、批注数含源文档原有批注、数字清单、表格内容与书签/公式/域计数等） |
 | `gate/gate_report.json` | 机器可读门禁（passed/checks/failures/summary） |
 | `校审报告.html`、`校审报告.md` | 同一 `issues.json` 驱动的仪表板与 Markdown 报告 |
 | `tasks/index.json`、`tasks/S*.md`、`tasks/out/README.md` | S4/S5/S6 任务书与模型输出约定；fast 默认 9 份；deep 本次 32 份（27 S4-deep + facts/calc/strong + S5 + S6） |
 | `tasks/chapters/CHxx.json`、`index.json` | 仅 deep：章节块、范围、校验摘要（本次 27 块） |
-| `open/summary.json`、`open/findings.json`、`open/trace.jsonl` | 开放审查（S8，`--open yes` 才有）：调查线统计、发现（后果 × 把握定级，三态复核）、每次工具调用的轨迹 |
+| `open/summary.json`、`open/findings.json`、`open/trace.jsonl` | 开放审查（S8，默认开，`--open no` 关闭）：调查线统计、发现（后果 × 把握定级，三态复核）、每次工具调用的轨迹 |
 | `run.log`、`run_config.json` | 日志、启动确认/最终 exit_code |
 
 ## 4. 核心口径
@@ -123,6 +123,15 @@ python -X utf8 scripts/facts/facts.py --extract _run/<run>/extract --pkg hydro `
 - 脚本逐条**回扫确认**：字段存在、loc 存在、quote 逐字在段落、value 出现在 quote、数值可换算；否则 `unknown_field/loc_not_found/quote_not_found/value_not_in_quote/value_not_numeric/unit_invalid`，不采纳。
 - 两遍取并集，但同字段+同定位+同值（数值按目标单位归一）只计一次；若确定性正则已抽到同一处，也记 `accepted=true, appended=false, reason=confirmed_already_present`，不重复增加 mention_count/多数派。审计写 `<out>/fact_candidate_log.json`（含 `file/pass/index/accepted/appended/reason`）。
 - 边界：这是**文件入口**，`run.py` 不会自动调用模型生成这两个候选文件；默认运行只用确定性抽取。
+
+#### 事实卡复核闭环（2026-12-22，云山实测后）
+
+- **之前断在哪**：S4-facts 对云山 10 条 `conflict_*` 逐条复核，全部判“口径不同”，但结论只写进自建的 `fact_review_notes.json`，`build_issues` 从不读它——10 条仍以 B 级留在问题单和 Word 批注里，模型白做；门禁也不要求复核。
+- **模型输出**：按 `templates/prompts/s4_fact_review.md`，把 `fields` 写进 `tasks/out/S4-facts*.json`（或同目录其他非 S5/S6 的含 `fields` JSON）。每条对 `facts/facts_conflicts.json` 的一个 `key`：`judgement` ∈ {`口径不同`,`不成立`,`同口径不同值`,`证据不足`}，`recommend_fix` ∈ {`drop`,`comment`}，`rationale`（≥8 字，写清对象/口径/时点），`evidence_locs`（≥1 个真实 `P####`/`T###`，且至少一处落在该冲突 `clusters[].locs`）。前两种 judgement 的动作是 `clear`（撤单），后两种是 `annotate`（保留批注并附复核意见）；`同口径不同值/证据不足` 不允许 `recommend_fix=drop`。
+- **验真**（`scripts/issues/fact_review.py`）：`key` 必须在本次冲突清单，枚举/长度/定位存在性逐项验；同一 key 有多条合法备注，动作一致才采用；有非法备注或动作互相矛盾的 key 保守不采用，原 facts 问题保留。`review_conflicts` 产出 `decisions/clearances/annotations/invalid`，`audit_coverage` 逐 key 核对去向（clear 的不得再有 facts 问题，其余必须仍有一条 facts 问题）。
+- **生效**（`scripts/issues/build_issues.py`）：合法 clear 的 facts 问题从问题单撤下，改记到 `fact_review_result.json` 的 `clearances`；报告正文新增“S4 事实卡复核口径说明”，逐条列 judgement、rationale 和定位。合法 annotate 的把 ` S4 事实卡复核（…）：…` 追加到 issue 的 `detail`，随原问题和 Word 批注一起呈现，`issue.fact_review` 保留结构化复核。没有复核文件时按旧行为（冲突全保留）。
+- **门禁**（`scripts/quality_gate.py` 的 `facts_conflicts`）：不信 `fact_review_result.json` 缓存，直接用 `doc.json` + `tasks/out` 里的复核备注重判并核对 coverage；冲突存在但缺合法覆盖、非法枚举/证据、clear 后 facts 问题还在、annotate 却没有 facts 问题，全部 FAIL。
+- **同时修的引文口径**：回收器 `semantic_collect.py` 与门禁原来各写一套 norm/表格拼接；现抽成 `scripts/doc_text.py`，两处共用 `norm_frag()` 与 `table_hay()`（题注+`grid` 各行，行内 `" | "` 连接，不再拼可能截断的表头）。云山 62 条语义引文里 10 条来自表格、因两套拼接对不上而误报 FAIL；修后 52 条（该副本未重跑 open 层）逐条过 `quotes`。
 
 ### 4.2 数字自动修订的三检验（P0，本轮重点）
 
@@ -168,7 +177,7 @@ python -X utf8 scripts/calc/calc_review.py --extract _run/<run>/extract --out _r
 2. 用同一 `--out` 重跑并加 `--semantic-collect`。回收器校验候选 schema、quote 回扫、loc 存在、与现有条目去重、应用 S5/S6 结论；`accepted` 的并入 `issues.json`（`source="semantic"`，**一律 `fix="comment"`**）；其余写 `suggestions.json` 并记原因（`duplicate/invalid/low_confidence/pass_conflict/rejected_by_s6/...`），审计写 `semantic_report.json`。
 3. 然后按同一 issues 重建报告与写回（批注数会随新增 issue 增加）；`build_issues` 每次会清掉旧 semantic 重新收，不会重复累加。S6 标记不通过的不采纳；S5 分歧未仲裁记冲突，不冒充确认。
 4. 其证据见 `_run/anhui-semantic-smoke`（`--semantic-collect --polish no`，注入一条测试候选）：issues 243→244，多出 `I0244`（source semantic/comment），quotes 244 全可定位，comments 244，门禁 7/7 PASS。这是 **commit 级接入冒烟**，该测试条目不进正式 `anhui-rework`。无 `tasks/out` 时回收器是无操作。
-5. **证据包流程（推荐）**：S5/S6 不让模型逐条回查 `doc.json`，而是用 `build_s5_packets.py` / `build_s6_packets.py` 预打包证据（定位处原文；S6 另带问题陈述里引用到的每个段落与表格原文），每批只读一个文件、只写一个文件，并要求增量写盘。文件命名与两遍/仲裁口径（两个文件才算两票、`S5-arbitration.json` 或分片 `S5-arb-bNN.json`、`S6-verify-bNN.json`）见 SKILL.md「语义阶段怎么跑」与 `tasks/out/README.md`。派子代理同时在跑的不超过 4 个。
+5. **证据包流程（推荐）**：S5/S6 不让模型逐条回查 `doc.json`，而是用 `build_s5_packets.py` / `build_s6_packets.py` 预打包证据（定位处原文；S6 另带问题陈述里引用到的每个段落与表格原文），每批只读一个文件、只写一个文件，并要求增量写盘。文件命名与两遍/仲裁口径（两个文件才算两票、`S5-arbitration.json` 或分片 `S5-arb-bNN.json`、`S6-verify-bNN.json`）见 SKILL.md「语义阶段怎么跑」与 `tasks/out/README.md`。派子代理同时在跑的不超过 4 个。**2026-12-22 起派活/收卷改走 `scripts/squad.py` 的统一四槽账（§19.2）**，不再由主会话从清单里手工扣“正在跑”。
 
 **章节切分**（`scripts/issues/split_chapters.py`）：deep 档以二级标题（过长用三级再切/硬切）分块，硬限 `MAX_PARAS=400`、`MAX_BYTES=122880`（120KB）。安徽 1650 段/98 表 → 27 块，块最大 339 段、81379 字节，段/表不重不漏（gate `deep_chapters`）。这替代了初版“CH03 一块 1245 段/202KB”的超大任务书；它只切任务书，不切整份事实/计算输入。
 
@@ -229,7 +238,7 @@ python -X utf8 scripts/calc/calc_review.py --extract _run/<run>/extract --out _r
 
 ## 7. 与方案的偏差、自行决定与已知缺口
 
-**已照做**：旧 skill 零修改；新 skill 自包含；只在本项目写（运行产物在 `_run/`）；不做 §1.3（完整条文库、core/hydro 之外包、整改闭环表）；§2 三项已验证结论直接采信（段号一致、python-docx 1.2.0 批注接口、抽取排除文本框）；文案严格不复述旧目录依赖。P0 三检验与门禁、P1.1 回收、P1.2 身份/水文层+候选、P1.3 切章、P2.4 公式库、P2.5 润色接入、P2.6 SKILL 卡数均已落地。
+**已照做**：旧 skill 零修改；新 skill 自包含；只在本项目写（运行产物在 `_run/`）；不做 §1.3（完整条文库、core/hydro/reservoir 之外的专业包、整改闭环表）；§2 三项已验证结论直接采信（段号一致、python-docx 1.2.0 批注接口、抽取排除文本框）；文案严格不复述旧目录依赖。P0 三检验与门禁、P1.1 回收、P1.2 身份/水文层+候选、P1.3 切章、P2.4 公式库、P2.5 润色接入、P2.6 SKILL 卡数均已落地。
 
 **仍需明说的缺口/边界**：
 
@@ -241,8 +250,8 @@ python -X utf8 scripts/calc/calc_review.py --extract _run/<run>/extract --out _r
 6. **没有人工标注的深度金标准**（准确率/误报率无法给出）：`deep_snapshot.json` 只是确定性防回退快照（本次按 P1.2 正当扩层 12→23 卡并记录原因）；不是 precision/recall 标注集。
 7. **强制条文仅任务书**：`--strong-articles yes` 列出 11 条摘录供模型/人对照，不自动判合规；完整条文库是 §1.3 不做项。
 8. **山许只有冻结产物、无源 docx**（本机未找到）：只做产物级回归 10 个文件（`det_table/citations/numbers/numbering/suspects` + `groupA1/A2/B/C/D`），差异均为已登记 `references_index` 序号前移，其余一致；未重抽、未重算 facts/calc/写回/报告。
-9. **自行决定的细节**：`doc.json` 用 `paragraphs` 数组（每项 `pid/ix/kind/text`）而非方案示意 `paras`；根目录另存 `facts.json`/`calc_checks.json` 副本；数字 guard 的“合理性区间”只给排涝模数建表；事实多数派不得绕过第二条；润色默认不开启、外部模型文件缺失时用确定性 auto（日志标 engine）；`--semantic-collect` 默认关，回收一律 comment；`max_bytes` 取十进制 120KB=122880；两遍候选并集去重（同字段/定位/同值）避免多算 mention。
-10. **未做 §1.3**：完整规范条文库、core/hydro 以外的检查包、整改闭环表均未建，不冒充支持。
+9. **自行决定的细节**：`doc.json` 用 `paragraphs` 数组（每项 `pid/ix/kind/text`）而非方案示意 `paras`；根目录另存 `facts.json`/`calc_checks.json` 副本；数字 guard 的“合理性区间”只给排涝模数建表；事实多数派不得绕过第二条；润色默认不开启（2026-12-23 起改为默认开，见 §22）、外部模型文件缺失时用确定性 auto（日志标 engine）；`--semantic-collect` 默认关，回收一律 comment；`max_bytes` 取十进制 120KB=122880；两遍候选并集去重（同字段/定位/同值）避免多算 mention。
+10. **未做 §1.3**：完整规范条文库、core/hydro/reservoir 之外的专业检查包、整改闭环表均未建，不冒充支持（2026-12-21 增补 `reservoir` 水库事实卡包，见 §11.6）。
 
 ## 8. 目录结构
 
@@ -373,6 +382,19 @@ _run/                     验收运行目录与证据（anhui-rework、qixing-re
 
 单测 46 项通过（`tests/test_postreview.py` 新增 16 项：补充建议的分流与让位、事实卡对象名/约数/子口径、待复核命题的取值与排序、容差计入输入取整、水库包排除规则）。安徽全流程门禁 9 项 PASS、243 条不变；瓦埠湖 136 条、溪山 74 条，门禁均 PASS。
 
+### 11.6 2026-12-21 七星水库实测修正：水库事实卡对象绑定与集雨面积写法
+
+用《0七星水库放空评估报告（审定稿）.docx》（417 段/41 表，正文为军潭扩容引水改造工程对七星、条铺、军潭、黄家潭四座梯级电站的影响分析）跑通全流程（含 S8 速审档）时暴露两个水库包的缺陷：
+
+1. **多水库取值被池成假冲突**：`packages/reservoir/fact_fields.json` 之前不按对象过滤，七星 9993、条铺 429、军潭 4627 三座水库的「总库容」被抽进同一张卡判成 `conflict_tie`，正常蓄水位、死水位同理，产出一期 I0003～I0005 三条假阳性问题（速审读者 L01 也独立指出这三个值分属不同水库）。
+2. **集雨面积 0 命中**：规则只认字面“集雨面积”，报告写的是“坝址控制流域面积219km2”“坝址以上流域面积285.6km2”“坝址以上控制流域面积350km2”。
+
+落实：
+- 水库包 16 张卡全部加 `object_bind: true`。`facts.py` 按段落/章节主语把取值归属到 `--area` 指定的对象：段落里先点名 `{area}` 就归它、先点名别的 `X水库/X水电站` 就不是；段落没点名时看 section 路径（如“水库调度规程 / 七星水库 / 防洪调度”）。`--area` 不在正文里出现时不过滤——xishan 等单水库报告没传 `--area`（默认“两湖”）的旧行为不变。`run.py` 选水库包且 `--area` 仍为默认“两湖”时打印提示。
+- 集雨面积别名/正则覆盖“集雨面积/集水面积/控制流域面积/控制集水面积/坝址（以上）流域面积”，**不匹配**孤立的“流域面积”（十五都港流域面积 376km2 是流域尺度）与“省境流域面积”；设计/校核洪水位允许“（P=1%）/（P=0.2%）”括号写法。
+- 实测（`_run/qixing-test`，`--area 七星水库`）：水库特征参数 6/12 张有值（集雨面积 219×1、总库容 9993×1、正常蓄水位 339.50×3 一致、死水位 310×1、设计洪水位 339.8×1、校核洪水位 340.72×1），冲突 0 个；一期问题 5→2 条（只剩两条 legacy 编号问题），门禁 PASS。
+- 测试：`tests/test_postreview.py` 新增 `ReservoirObjectScopeTests` 4 项（多水库不混池且 section 归属、换 `--area` 跟随对象、`--area` 不在正文时保留旧不过滤行为、集雨面积别名）；全量单测 96 项通过。
+
 ## 12. 溪山试点（S8 开放审查层）结论（2026-12-19 首跑，12-20 补跑见 §12.7）
 
 **流程跑通了。** 规划（1 条主审查人线，23 步）→ 发线 3 条 → 调查 21 条发现 → 引文核对/预聚类/发号 → 按章 5 包复核 → 三态 + 并入 + 两轴定级 → 深度档第二复核者 4 包 8 票 → 全收口（保留 19）→ 两遍重合度 → 重跑报告，报告“七·补”S8 章节生成，门禁 PASS，单测 59 项 OK（收尾核对时新增 1 项）。运行目录 `_run/xishan`，writeback 全程关闭（S8 发现只进报告、不写回 docx）。
@@ -464,7 +486,9 @@ _run/                     验收运行目录与证据（anhui-rework、qixing-re
 
 一句话对比：**深度档靠第二波与第二复核者换深度（溪山 251 发现／推翻 6，其中第二复核者 2／重复率 0.477），标准档一波收口换速度（瓦埠湖 218 发现／推翻 5／重复率 0.571）**——两份样例都跑通，推翻都出现且都有反证，复核层在两份不同类型的报告上都起了纠偏作用。已知缺口：两遍重合度在瓦埠湖未测（标准档不强制）；重复率 0.571 越过止损线，按 §15.14 不上标准档（见 §14）；兜底线是“读者”不是“追查者”，13 条兜底线共产出 83 条发现，其中表号/题注类问题被多条线重复命中（靠 dup_of_open 并入收敛）；保留发现全部“待人工判断”，未入问题单。
 
-## 14. S8 进标准档的决定（2026-12-20）：不上
+## 14. S8 进标准档的决定（2026-12-20）：当时不上
+
+> 本节保留 2026-12-20 的决定与原委作历史记录。其中“默认关、默认只进报告”的结论已被 2026-12-22 用户的新决定取代：开放审查和开放写回都默认开，见 §20。
 
 **两份样例都跑通了，但按方案 §15.14 的止损条件，S8 不进标准档，保持 `--open yes` 才开的可选层。** 当天曾按“都做”的指示先把深度模式改成默认开（标准档），安徽 fast 9/9、deep 10/10 回归都过；第二份样例出结果后当天改回，改回后安徽 fast 回归 9/9 PASS、243 条不变、快照基线未动（记在 `tests/golden/anhui/golden_meta.json` 的 `verify_log`）。
 
@@ -487,25 +511,25 @@ _run/                     验收运行目录与证据（anhui-rework、qixing-re
 ### 14.2 为什么是“不上”
 
 - **止损条件**：方案 §15.14 写的是“与一期重复率过半，或两遍重合度过低，就不上标准档”。溪山 0.477 只差 6 条就过线，瓦埠湖 0.571 直接过线。
-- **重复集中在规划者提的线上。** 瓦埠湖 15 条规划线的发现里 62%–77% 与一期重复，13 条自动兜底线只有 41%；溪山各类线在 43%–55% 之间。规划者读过一期问题单摘要，它提的“一期追深”“全局重点”线天然往一期已查出的地方追。想提高新增比例，方向是少让规划者追一期、多留兜底阅读——那是另一轮设计。**2026-12-20 用户定下：这一轮不试，S8 就保持 `--open yes` 才开的可选层**（默认关、默认只进报告、默认标准档，代码里本来就是这样，没有改动）。
+- **重复集中在规划者提的线上。** 瓦埠湖 15 条规划线的发现里 62%–77% 与一期重复，13 条自动兜底线只有 41%；溪山各类线在 43%–55% 之间。规划者读过一期问题单摘要，它提的“一期追深”“全局重点”线天然往一期已查出的地方追。想提高新增比例，方向是少让规划者追一期、多留兜底阅读——那是另一轮设计。**2026-12-20 用户定下：这一轮不试，S8 就保持 `--open yes` 才开的可选层**（默认关、默认只进报告、默认标准档，代码里本来就是这样，没有改动）。该口径已于 2026-12-22 改为默认开并默认写回，见 §20。
 - **稳定性只量过一条线**，而且脚本口径按定位相交，偏宽（§12.1）。
 - **方案 §15.14 的人工抽查（每种策略抽若干条、记录精确率，不设门槛）还没有人做过。** 两份样例里主会话各抽检了 4–5 条，都读原文坐实，但那是模型的自检，不是人工判。
 
 ### 14.3 这次留下的
 
 - **功能**（单测 66 项）：档位开关 `--open-tier`；标准档一次发完、深度档第一波只发 60%；兜底线按“阅读单元”发（每个段落只归一个单元，父章和子章不重复读，太小的章并进相邻的章）；排队线补发 `--stage launch-queued`，不发的在原处留去向；每波规划者各用各的预算（`PLAN`、`PLAN2`…）；第二复核者的削弱票生效（第一票没削时取它的更正并降一级把握，两票削同一句原陈述时不重复降级）；原线重发量两遍重合度；写回通道实测通过（§12.6 之前的记录：开启后 11 条入单、8 条挂作补充、Word 批注 105→116，门禁 PASS）。
-- **运行教训**（三批共 200 多个子代理换来的）：子代理异常退出时主会话不会被唤醒，派出去就得在前台用等待循环盯着（6 分钟没有工具调用就当它死了，只重派没完成的部分）；每个子代理先写骨架、每完成 1 条就整体重写产出文件；复核包一次最多 5–10 条；内存不足的原因始终没查明（出事时机器空闲内存 8 GB）。
+- **运行教训**（三批共 200 多个子代理换来的，源于 2026-12-22 前的手工调度）：子代理异常退出时主会话不会被唤醒，当年只能在前台用等待循环盯着（6 分钟没有工具调用就当它死了，只重派没完成的部分）；现在改走 §19.2 的派单板，完成靠通知/`next` 收卷、`wait` 只在没有通知时兜底。每个子代理先写骨架、每完成 1 条就整体重写产出文件；复核包一次最多 5–10 条；内存不足的原因始终没查明（出事时机器空闲内存 8 GB）。
 - **修掉的三处写回缺陷（与 S8 无关）**：① 全新目录用 `--polish yes` 跑安徽，写回终检失败——计划 57 处修订只写入 44 处、接受视图 13 段不一致。原因是润色收口对“含公式或上下标的保护段”仍做了体例改动并留在计划里，而写回脚本对保护段一律不写修订，两边脱节。现在修订计划并入润色结果时按保护清单过滤并留痕（`build_rewrites_report.json` 的 `polish.skipped.protected`）。修后安徽全新目录 `--polish yes` 和 `_run/anhui-rework`（fast + polish yes）都跑通：写入 44 处、计划 44 处、接受与拒绝视图零不一致、门禁 9/9。② 写回独立终检的一处误判：产出没有批注部件时期望 0 条却记成 −1。③ 独立终检没扣源文件自带的修订与批注（2026-12-20 测耗时时发现）：瓦埠湖（自带 2 段修订、1 条批注）、溪山（自带 16 段修订、31 条批注）在全新目录用 `--polish yes` 跑，`postapply_check` 报“修订 45 段、期望 43”“期望 flag 0 条、产出批注 1 条”，流水线在 6/8 中断——安徽样例没有自带修订，所以 ① 修完只验到了“保护段”那一种成因。现在给了 `--src` 就从源文件里认出自带的修订段与批注：修订段 = 计划 ∪ 自带、批注 = 计划数 + 自带数，逐一对应、不少不多；自带的那些写回后必须原样不动（两个视图、每处 `w:ins/w:del`、每条批注的作者/时间/正文都与源文件比）。这比原来更严：旧插入被接受、旧插入的文字被改、批注被删或被改写，现在都会判失败（单测 `PostapplyPreExistingTests` 5 项）。修后两份样例全新目录 deep + `--polish yes` 都跑通（各 21–22 秒，门禁 PASS），安徽回归门禁 9/9、基线未动。没给 `--src` 时分不出哪些是自带的，照旧判失败并提示补 `--src`。
 
 ### 14.4 现在怎么用
 
 ```
-python -X utf8 scripts/run.py "<docx>" --out <out> --open yes                      # 速审档（默认，100 页约 15 分钟，见 §17）
-python -X utf8 scripts/run.py "<docx>" --out <out> --open yes --open-tier full      # 完整档（本节到 §15 的那一套，约 8 小时）
-python -X utf8 scripts/run.py "<docx>" --out <out> --open yes --open-tier deep      # 深度档：第二波 + 高后果第二复核者
+python -X utf8 scripts/run.py "<docx>" --out <out>                       # 2026-12-22 起默认开开放审查，交互启动时选档（100 页速审档约 1 小时，见 §17、§20）
+python -X utf8 scripts/run.py "<docx>" --out <out> --open-tier full       # 完整档（本节到 §15 的那一套，约 8 小时）
+python -X utf8 scripts/run.py "<docx>" --out <out> --open-tier deep       # 深度档：第二波 + 高后果第二复核者
 ```
 
-任务书出来后由主会话按 `SKILL.md`“开放审查层（S8）怎么跑”派子代理；发现只进报告“七·补”，`--open-writeback yes` 才入单写批注。本节成文时的默认档是标准档，2026-12-21 起默认档换成速审档，标准档改叫完整档、要显式 `--open-tier full`（§17）。这一节成文时保留的发现一律是“待人工判断”——该做法已作废，由 §15 的定论环节取代；§12、§13 里“全部标待人工判断”的记述是当时的状态。
+任务书出来后由主会话按 `SKILL.md`“开放审查层（S8）怎么跑”派子代理；2026-12-22 起开放审查默认开，交互启动时必须选档（1 速审 / 2 完整 / 3 深度，回车速审；非交互或 `--yes` 未指定时回退速审档），过了复核的发现默认入单并写 Word 批注（`--open-writeback no` 只进报告，`--open no` 整层关闭）。本节成文时的默认档是标准档，2026-12-21 起换为速审档，标准档改叫完整档、要 `--open-tier full`；2026-12-22 起交互启动时由用户选档（§20）。这一节成文时保留的发现一律是“待人工判断”——该做法已作废，由 §15 的定论环节取代；§12、§13 里“全部标待人工判断”的记述是当时的状态。
 
 ## 15. 定论环节：开放发现不再整批“待人工判断”（2026-12-20）
 
@@ -582,7 +606,7 @@ python -X utf8 scripts/open/s8_host.py --run <out> --stage status      # 看进�
 python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --note '{"disposition": "verify", "what": "…", "why": "…", "audit_reason": "…"}'
 ```
 
-定论任务书逐个派子代理（并发 ≤4，主会话用等待循环盯着）；全部收齐后自动出 `tasks/S8-reconcile.md`，再派一个归并者。重跑 `scripts/report/build_report.py --run <out>` 即得到三张表。
+定论任务书逐个派子代理（全局并发 ≤4；2026-12-22 起统一走 §19.2 的四槽派单板，不再用等待循环）；全部收齐后自动出 `tasks/S8-reconcile.md`，再派一个归并者。重跑 `scripts/report/build_report.py --run <out>` 即得到三张表。
 
 ## 16. 一份报告检查一遍要多久（2026-12-20 实测）
 
@@ -592,11 +616,11 @@ python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --
 |---|---|---|
 | 只跑脚本（抽取、确定性检查、事实卡、计算复核、数字三检验、写回、门禁、报告） | fast：溪山 11 秒、瓦埠湖 12 秒；deep + `--polish yes`：21–22 秒 | 半分钟内 |
 | 加 S4–S6 语义审查（模型读任务书） | 溪山 129 页（deep）约 3.7 小时：S4 14 分钟、S5 57 分钟、S6 104 分钟 | 约半天 |
-| 再加 S8 开放审查层，速审档（默认） | 溪山 129 页、瓦埠湖 185 页都是派出读者到全部交卷约 12 分钟，收卷不到 1 秒（§17） | 约 15 分钟；超过 4 块的每多一拨再加约 13 分钟 |
+| 再加 S8 开放审查层，速审档（启动选 1；非交互回退） | 溪山 129 页、瓦埠湖 185 页都是派出读者到全部交卷约 12 分钟，收卷不到 1 秒（§17） | 约 15 分钟；超过 4 块的每多一拨再加约 13 分钟 |
 | S8 完整档（`--open-tier full`，要显式要） | 瓦埠湖 185 页约 8 小时：调查线 2 小时、复核 3 小时、定论 3 小时 | 约一天（8 小时） |
 | S8 深度档（`--open-tier deep`） | 溪山 129 页约 12 小时（含第二波与排队线补发）：调查线 5 小时、复核 4 小时、定论 2 小时 | 大半天到一天 |
 
-也就是默认配置（不开 S8）约半天，开速审档再加一刻钟，开完整档约一天，深度档一天半。这些都是机器时间，但不是无人值守：每个阶段都要主会话派子代理并在前台盯着（§14.3），订阅的 5 小时用量上限会打断子代理。token 上最贵的是完整档的定论，每份样例约 2000–3000 万（§15.4）；速审档一份样例约 400 万。每档只有一个样例的点，后几行是量级不是承诺。
+也就是 2026-12-21 量测时默认配置（不开 S8）约半天，开速审档再加一刻钟；2026-12-22 起默认开开放审查，交互启动时必须选档（非交互或 `--yes` 未指定时回退速审档；`--open no` 才回到约半天），开完整档约一天，深度档一天半。这些都是机器时间。§16 当时还是主会话在每个阶段亲自派子代理、在前台盯着的做法（§14.3）；2026-12-22 起 S4–S8 改走 §19.2 的四槽统一派单板，不再固定轮询。订阅的 5 小时用量上限仍会打断子代理。token 上最贵的是完整档的定论，每份样例约 2000–3000 万（§15.4）；速审档一份样例约 400 万。每档只有一个样例的点，后几行是量级不是承诺。
 
 ## 17. 开放审查速审档：100 页 1 小时（2026-12-21）
 
@@ -614,7 +638,7 @@ python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --
 - 规划者提的线与一期重复高：瓦埠湖一期追深线 62%、全局重点线 77%，章节覆盖线 49%；溪山各类线在 43%～55% 之间（§14.2）。
 - 复核推翻的只占 2%：瓦埠湖 5/218，溪山 4/251（另有 2 条被第二复核者推翻）；削弱约 10%（22/218、27/251）。
 
-**做法。** `--open yes` 默认就是速审档，流程见 `SKILL.md`。脚本把全文分成 4 块，一拨同时派 4 个读者，任务书直接附该块全文、一期已查出的问题和经过该块的数值事实卡。每人 22 分钟、25 步、最多 12 条，直接在发现里写处置。收卷时脚本核对（与定论者同一套守卫，不放宽）、合并（两块各报一次的同一个问题由脚本并）、出报告；主会话用 `--stage spotcheck` 抽查“直接改”和 A 级。规划者、独立复核、定论包、归并者、第二波、第二复核者全部省掉，报告标“没有独立复核”。完整档与深度档保留为显式选项 `--open-tier full`、`--open-tier deep`，速审档验证过之后再定去留。
+**做法。** 2026-12-22 起开放审查默认开启，交互启动时必须选档（1 速审 / 2 完整 / 3 深度，回车速审；`--open-tier` 可显式指定，非交互或 `--yes` 未指定时回退速审档；`--open no` 才关），流程见 `SKILL.md`。脚本把全文分成 4 块，一拨同时派 4 个读者，任务书直接附该块全文、一期已查出的问题和经过该块的数值事实卡。每人 22 分钟、25 步、最多 12 条，直接在发现里写处置。收卷时脚本核对（与定论者同一套守卫，不放宽）、合并（两块各报一次的同一个问题由脚本并）、出报告；主会话用 `--stage spotcheck` 抽查“直接改”和 A 级。规划者、独立复核、定论包、归并者、第二波、第二复核者全部省掉，报告标“没有独立复核”。完整档与深度档保留为显式选项 `--open-tier full`、`--open-tier deep`，速审档验证过之后再定去留。
 
 **实测**（2026-12-21，各跑一次）：
 
@@ -647,7 +671,9 @@ python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --
 
 **预算**。实测一拨 12～13 分钟，远低于 22 分钟的读者截止。整层预算默认 60 分钟（1 小时；2026-12-21 从 30 分钟放宽）：这一拨都交卷了、预算里还放得下一拨（`wave_min` 预计 14 分钟）的，排队的块自动接着派；按实测速度可续派到第 4 拨、最多读完 16 块（约 4800 段），具体取决于文档分块数（每块不超过 300 段 / 4 万字符，默认先分 4 块）和读者交卷速度。安徽（1650 段）分 6 块，先派 4 块，第二拨补齐；放不下的 `--stage launch-queued` 手动再派。
 
-**验收**。单测 93 项，其中 `test_open` 40 项，新增速审档 10 项、调度提速 1 项（分块与块界、超限多分块、任务书内容、到点拦截、处置过同一套守卫、两块同题由脚本并、分拨与预算、抽查页、入口默认档位、默认 1 小时预算）。安徽回归不带和带 `--open yes` 都是门禁 9/9，基线 `40830f04f6d59cd5` 未动。证据目录：`_run/xishan-fast`、`_run/wabu-fast`。
+**验收**。当时单测 97 项（2026-12-21 补水库对象绑定 4 项、调度提速 1 项后；2026-12-22 起为 113 项；其中 `test_open` 40 项，新增速审档 10 项（分块与块界、超限多分块、任务书内容、到点拦截、处置过同一套守卫、两块同题由脚本并、分拨与预算、抽查页、入口默认开且交互选档、默认 1 小时预算）。安徽回归不带和带 `--open yes` 都是门禁 9/9，基线 `40830f04f6d59cd5` 未动。证据目录：`_run/xishan-fast`、`_run/wabu-fast`。
+
+
 ## 18. 完整档/深度档调度提速（2026-12-21）
 
 **为什么慢。** 完整档约 8 小时、深度档约 12 小时（溪山前后跨 22 小时，含 8.4 小时隔夜空档）。轨迹量出来：活跃时段里同时真正在跑的子代理中位只有 2 个（65%～79% 的 5 分钟格只有 1～2 个），而且调查→复核→定论之间有“全部收口才进下一步”的整批闸门。这一轮不改任务书、不放宽守卫、不改默认档位，只修调度。
@@ -656,6 +682,134 @@ python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --
 
 - `s8_host.py` 新增 `--stage dispatch`：先收卷、给已复核保留的发现出定论包，再列出“任务书已出、产出未交”的可派任务（含上版不合约需重交的包）。主会话每有一个子代理交卷就重跑 host + dispatch，保持并发 ≤4，空一个槽补一个，不等整批交完；正在跑的从清单里自己扣掉。
 - **按章流水**：复核收一条就 finalize 一条，`advance_full` 给已复核保留的发现先出定论包（`dispose(kept)` 不再等全局 `unreviewed==0`），与剩余调查线、其余章的复核并行。深度档高后果发现还在等第二复核票的不提前定论（`pending_second_ids`）；`_reconcile` 要等所有波次的线、复核（含深度档第二复核）都收口（`work_settled`）且全部定论包收齐，才出归并任务书。
-- **不变量**：引文核对、定论守卫、复核规则、`review_batch`/`dispose_batch` 默认 10、并发上限 4、写回默认关，全部未动。
+- **不变量**：引文核对、定论守卫、复核规则、`review_batch`/`dispose_batch` 默认 10、并发上限 4，均未动。2026-12-21 成文时写回默认关；2026-12-22 已改为开放写回默认开（§20）。
+- **2026-12-22 更新**：上面的“主会话从清单里自己扣掉正在跑的”已由 `scripts/squad.py` 的统一四槽账本取代（§19.2）；`--stage dispatch` 保留为只读清单。按章流水规则本身没变。
 
 **验证。** 全量单测通过（`test_open` 新增“按章流水 + dispatch 可派任务”1 项，并在深度档第二复核用例里断言第二票未投前不提前定论）。这一轮只做了机制和单测，没有重跑真实全档样例；实际提速幅度待下一份全档实测（按活跃并发和闸门估计 30%～50%，属粗估不是实测）。
+
+
+## 19. 云山复盘：事实卡复核闭环 + 四槽统一派单板（2026-12-22）
+
+**复盘（2026-12-21 夜 pi 跑云山）**。30 个 worker 的日志里实际执行合计约 247 分钟、首尾跨度 142.4 分钟，按时间积分的平均并发只有 1.73/4；4 槽同时跑满只有 33.5 分钟。worker 的 95.5% 时间在模型生成（逐 API 轮 avg 13.3 秒，与当轮输出长度相关 0.87），工具时间只占 3.6%。主会话第 5 轮用两段固定次数 `sleep 20` 共 18.8 分钟等 4 个速审读者，实际最晚的读者 23:07:18 已写完，脚本仍等到 23:13:27——因为旧 SKILL 就叫主会话“每 20～30 秒看一次 out/trace”。同次还暴露两处“做了没用上”：S4-facts 对 10 条事实卡冲突逐条判“口径不同”，但结论只进一个没人读的 `fact_review_notes.json`，10 条仍以 B 级留在问题单和批注；门禁的 10/62 条“原文片段找不到”全是表格行引文，回收器和门禁各用一套单元格拼接口径。本轮把这两处闭环起来，并把“谁在跑、何时补位、何时收口”从主会话记忆搬进一个账本脚本。
+
+### 19.1 事实卡复核闭环（P0）
+
+口径、字段、门禁见 §4.1 末“事实卡复核闭环”。验收：
+
+- 云山原 run 的 `tasks/out/S4-facts.json` 本来就有 10 条 `fields`（judgement 全为“口径不同”）；此前无人读取。用改后脚本在复制目录（不动原 run）重算：`build_issues` 撤下 10 条 facts 问题，`fact_review_result.json` 记 reviewed_fields=10、clear=10、annotate=0、invalid=0；报告新增“S4 事实卡复核口径说明”列出 10 条 rationale。
+- 该副本最终问题 52 条（legacy 1 + semantic 51；facts 0；没有重跑 open 层，所以不是与原 73 条做全链比较）。门禁独立重算 PASS：`facts_conflicts` 冲突 10 → facts 问题 0、撤单 10 冲突/10 条问题、仍批注 0、缺失去向 0、矛盾 0；`quotes` 52/52（paragraph 39 + table 13），0 找不到。
+- 负测：移走 `tasks/out/S4-facts.json` 后 `quality_gate` 的 `facts_conflicts` FAIL（缺合法覆盖 10），说明它确实从 `doc.json`+备注重算，不是读 `fact_review_result.json` 缓存。恢复文件后 PASS。
+- `tests/test_fact_review.py` 11 项：合法 drop/comment、非法枚举/证据/短理由拒绝、同 key 矛盾不采用、缺覆盖/不一致计数、门禁与不撤回旧行为的正反用例。全量单测 113 项 OK（32.8 秒）。
+- 仍属模型判断：脚本只验“结论写全、证据定位真实且在冲突点、覆盖自洽”，不证明 rationale 在语义上正确；报告以“S4 事实卡复核口径说明”单独列出，不把它写成已裁定事实。缺复核文件时仍按旧行为（冲突全留）用于旧样例回归；新的 S4 任务书已要求必须逐项复核。
+
+### 19.2 统一四槽派单板（P1）
+
+新增 `scripts/squad.py`（CLI 账本，不调用模型）。账本在 `<run>/tasks/squad/board.json`，S4/S5/S6/S8 所有 stage 共用**同一本账和全局 4 个槽**，不再由主会话从长清单里手工扣“正在跑”。
+
+```powershell
+python -X utf8 scripts/squad.py --run <out> --json next                    # 默认 --scope all；或 --scope semantic / --scope s8
+python -X utf8 scripts/squad.py --run <out> --json complete <task_id>      # 运行时通知已到，或 worker 已写 done 时用它收卷
+python -X utf8 scripts/squad.py --run <out> --json status
+python -X utf8 scripts/squad.py --run <out> wait --timeout 600             # 无通知机制时的兜底；不写固定次数轮询
+```
+
+- 全局选项 `--run/--scope/--json/--slots` 写在**子命令之前**；`--slots` 可调低不能超过 4。任务 id 用 `assignments[].task_id` 原值（语义包 `S4-facts`/`S5-pass1-b01`/`S5-arb-b01`/`S6-verify-b01`，速审读者是 `L01`…）。
+- **落盘纪律与租约兜底（2026-12-22）**：`running` 任务带租约（`--lease-min` 默认 25 分钟，`--max-attempts` 默认 3），最后活动时间 = max(输出文件 mtime, 进度心跳 `tasks/squad/progress/<task_id>.json` mtime, `claimed_at`)；超时则标 `failed(lease_expired)`，未到重试上限自动回 `pending` 等下一次 `next` 重派（`attempts`+1），到上限标 `dead` 不再自动重派（确认旧进程已死才可 `retry <id> --force`）。分配时的 prompt 硬要求 worker **开工第一件事先落盘合法 JSON 骨架、每完成 1–2 条整体重写一次输出文件并写进度心跳**；若已有部分输出，prompt 会自动附“已覆盖 N/M 个 key、只补剩余”（实测 luotuowan 救回 6/15 条已复核结果）。`status` 显示 `attempts`、`idle_min` 与进度。
+- **不能只等失败通知：主动观察与存活对账（2026-12-22 复测追加）**：复测中一次真实子进程在写出空骨架后退出，运行时**没有**推送失败通知。主会话派出后要立刻用运行时实际返回的 run id 执行 `bind <task_id> <run_id>`，并用后台工具启动 `python -X utf8 scripts/squad.py --run <out> --json watch --timeout 1800`（别前台阻塞）。`watch` 只读账本和输出/进度文件 mtime，不认领、不收卷、不杀/重派仍可能存活的 worker：同 scope 的 running 写出 done 标记就唤醒（`done_marker`）；超过 `--stall-min`（默认 5 分钟）没有输出/心跳就唤醒（`stalled`，附 `idle_min`、进度及处置建议），回执落在 `tasks/squad/watch_result.json`。唤醒后先向运行时确认存活：活着就 steer 要求立刻落盘已有结论，不把“暂时没写”当死亡；确认已退出才 `reconcile --failed-run <id>`（或已死 running 用 `retry --force`）。能拿到运行时**当前仍存活任务的完整 run-id 集**时，写成 JSON 数组或 `{"active_run_ids":[...]}`，跑 `runtime-sync --active-file <snapshot.json>`：先收合法 done，再只把已绑定却不在完整快照中的 running 任务按重试上限回 `pending`/`dead`（`runtime_missing`）；未绑定的只列 `unverified` 提醒、绝不猜着回收。快照必须完整且取名单时点一致，空集显式给 `[]` 文件，无输入会被拒绝；不要用逐条完成通知冒充完整存活集。每次重派/重新认领会 retire 旧 `runtime_run_id`：旧 run 的迟到通知不会误伤新尝试，但新 worker 派出后必须重新 `bind`。该机制依赖主会话实际启动看门狗/提供可信快照，不宣称运行时本身已保证推送。
+- 子代理契约：读分配里的 taskbook、写 output，**全部写完**后最后一步写 `tasks/squad/done/<task_id>.json`（`{"task_id":"…","status":"done"}`）。只写部分/只回 outcome=finding/只写计划不算完成。`next` 收 done；`complete <id>` 收运行时通知并校验输出；`fail <id>` 记失败放槽；`retry <id>` 重新待派。`next` 只在有合法完整输出时收完成；新发现已有合法输出则直接收编（计 adopted），不合法保持待派并提示。
+- 自动流水：`next` 会读 `<run>/tasks/index.json` 管 S4；S4 全完成 → 自动调用 `build_s5_packets` 出两遍 S5 任务与提示（写 `tasks/squad/prompts/`）→ 全完成 → 调 `build_s5_arbitration`，不一致项按每片≤14 拆成 `S5-arb-bNN` → 全完成 → `build_s6_packets.build` 出 `S6-verify-bNN` → 全完成 → `semantic_collect.collect` 回收并刷新。所有 builder 仍走原有校验和证据打包，没有放宽门槛。
+- S8 桥：`next --scope s8`（或 all）调用 `s8_host.Host.prepare()`，速审档 `auto_fast()`，完整/深度 `advance_full()`；再用 `ready_tasks()` 把已出的线/复核/定论/归并任务吸收进同一账本并占槽。原有 `--stage dispatch` 保留为只读清单；速审“整拨续派、时间够才发下一拨”的预算规则没改，不在同一拨内部逐槽补。本轮未改 `s8_host.py` 的派发逻辑，只加了这层账本。
+- 验证：`tests/test_squad.py` **16 项**（4 槽/仅收合法 done/阶段自动推进与 S8 桥/不超全局 4/失败重试 + 租约超时自动重派与 dead/心跳续租/部分输出续写提示/`bind`+`reconcile`/`retry --force` 与 CLI 选项；追加 `watch` 卡住/心跳续活/done 唤醒且只读不派活、`runtime-sync` 只回收已绑定且不在完整存活快照的任务、未绑定只提醒、重跑未重新绑定不误伤、旧 run 通知不影响新尝试、done 标记优先于回收、CLI 拒绝空快照输入）。另用合成 run 手工走完 S4→S5 两遍→S6→回收、以及 `make_run` 速审样例的 S8 桥：空输出被拒，补写合法输出后收卷并进入下一阶段；S8 `next` 一次认领 4 个读者，重复 `next` 不超派。全量单测 **129 项 OK（33.1 秒）**（含 2026-12-23 批注精简 5 项）。**2026-12-22 luotuowan 实跑暴露：子进程会随机消失（四次 `repaired_stale`），旧版任务永久占槽、只能人工 fail+retry；当时加固后由单测覆盖租约回收与部分输出续写；同日复测又暴露“失败无通知”，本轮新增后台看门狗、完整存活快照对账与重派重新绑定，仍以单测/合成回放验证，不外推为外部运行时已修复。**
+
+## 20. 默认口径调整（2026-12-22）：开放审查与开放写回都默认开，档位交互必选
+
+用户决定：把开放审查设为默认，开放审查发现写回 Word 批注也设为默认。§14 的“默认关、只进报告”是历史口径，已被本节取代。
+
+**现行默认**
+
+- `--open auto`（默认）且交互：第 4 问默认是；非交互或 `--yes` 也取是。`--open no` 关闭。
+- 开放审查默认开，但**交互启动时必须选档**：第 4 项选是后，紧接着选 1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时（回车速审）。`--open-tier fast|full|deep` 可直接指定，免问档。
+- 非交互或 `--yes` 没有交互选档，未指定 `--open-tier` 时回退速审档。
+- 开放层运行后，过了复核的发现默认写 Word 批注（`--open-writeback auto`）。`--open-writeback no` 只进报告；`--open no` 时无论写回开关如何都不写。
+- 逐段润色、强条当时仍默认否（2026-12-23 起逐段润色改默认开，见 §22）；检查包按内容自动推荐 `core` 加 `hydro` / `reservoir`。
+- `--yes` 现在代表“全默认”：包括开放审查（未指定 `--open-tier` 时用速审档）和开放写回。需要关闭时显式 `--open no` / `--open-writeback no`。
+
+**实现与验证**：`scripts/run.py` 的 `resolve_open` 默认改为是，新增 `resolve_open_writeback(a, open_on, interactive)` 统一解析写回开关；`resolve_open_tier(a, interactive=False)` 在交互启动时调用 `ask_open_tier()` 选档（1 速审 / 2 完整 / 3 深度，回车速审）；`--help` 与 `tests/test_open.py` 的 `OpenDefaultTests` 同步。全量单测 113 项通过（`test_open` 40 项）。
+
+## 21. Word 批注精简为两行（2026-12-23 用户反馈，v2 再压缩）
+
+- 用户先反馈原版批注太长（平均 506.7 字/条，最长 1533 字），v1 压到“标题 / 问题 / 建议 / 详情见校审报告”平均 160.6 字后，用户仍觉得累、不易抓要点 → v2 改为**两行**：
+  - `【等级】要点`：≤22 字，写“哪里/什么不对”，带关键数值（首行加粗）；
+  - `建议：动作`：≤24 字，写“怎么改/核实什么”；
+  - 不再写“问题：”标签，不再写“详情见校审报告。”；完整论证留在校审报告与 `issues.json`。
+- **职责分工**：要点摘要需要理解语义，交给模型写——新增 **S7 批注提要**：`scripts/writeback/comment_briefs.py --run <out> --prepare` 出任务书 `tasks/S7-comment-brief.md` 与输入；模型按 `templates/prompts/s7_comment_brief.md` 写 `tasks/out/S7-comment-brief.json`（`id/title/advice`）；`--collect` 校验字数与内部标识后写 `writeback/comment_briefs.json`；`attach_comments` 按 id+loc+quote 核对后使用。没有提要时用 `comment_format` 的确定性压缩兜底（同样两行、同样字数上限），保证任何报告都不会再出长批注。
+- **上标格式误判修复（同日用户反馈）**：乐平稳态 32 条中的 I0032「7110m3/s 漏立方米上标」是误报——源文档该处 `3` 是 run 级 `w:vertAlign=superscript`，Word 显示为 7110m³/s；旧抽取只读纯文本 `m3`，S8 读者据此误判。修复：
+  - `scripts/extract/lib_docx.py` 把 run 级上/下标换算成 Unicode 上下标字符（`m3`+上标→`m³`），段落、表格、接受视图同口径；`verify_revisions` / `postapply_check` / `apply_track_changes` 的写回与终检用同一换算（`verify_revisions` 同时兼容旧 run 的原始文本视图），`polish/extract_body_paragraphs.py`、`scan_protect.py` 同步（单位格式上标不再还原成普通数字）。
+  - `scripts/open/s8_host.py` 的 `--stage audit` 支持带 `rebuttal` 改判为 `reject`；I0032 已按此撤单（audit_reason 记录“3 为上标格式”），问题单/报告/Word 批注由 32 条变 **31 条**。
+- 验证：`tests/test_fixes.py` 的 `ConciseCommentsTests`、`CommentBriefsTests`、`AttachCommentsTests`、`SuperscriptFormatTests` 全过；全量单测 **136 项 OK**。乐平复测 31/31 条用 S7 提要重挂，`verify_revisions.ok=true`、门禁 PASS；字符平均 506.7 → **39.7**（-92%），最长 49（原 1533），31 条全部逐条锚定。`…-校审修订.docx` 与 `…-精简批注版.docx` 已同步为新版。
+
+## 22. 逐段润色默认开（2026-12-23）
+
+- `--polish auto` 的解析从「非交互 / `--yes` 默认关、互问答否」改为**默认开**：新增 `scripts/run.py` 的 `resolve_polish(a, interactive)`——`auto` 时交互确认默认是（提示 `1. 是否启用逐段润色（两遍改写+仲裁+查证）？ [Y/n] ：`，回车即开），非交互 / `--yes` 也取开；`--polish no` 显式关闭，`--polish yes` 强制开。
+- 强条仍默认否、交互必问（`resolve_strong`）；启动日志的确认行由「否（默认）」改为「是（默认）」。
+- 文档：`SKILL.md` 的「新报告：默认交互确认四项」与主要开关说明同步（`--polish auto/no/yes` 默认 auto 即开，`--polish no` 才关闭）。
+- 验证：`tests/test_open.py` 的 `PolishStartupDefaultTests`（`test_polish_is_on_by_default`、`test_strong_articles_still_asked_and_off_by_default`）。
+
+## 23. 深度档耗时优化：去浪费 + 流水化 + 档位实验（2026-12-23）
+
+- **背景**：进贤 54 页报告原版实测 157.5 分钟墙钟（S4 深审 25 章 + 事实卡 + S8 速审 + S5 两遍/仲裁 + S6 查证）。拆账：56 个子代理累计 503 分钟、2080 轮；每轮 ≈ 7 s 固定开销 + 输出 token ÷ 124 tok/s（固定开销约 242 分钟，占 40%）；输出 227 万 token 里约 73% 是隐藏推理；S6 179 条全过 0 拒不拦截；45% 轮次是 worker 手写 `python -c` 查证；257 轮在翻 skill 源码。目标定为：50 多页 deep 模式一小时内。
+- **第一档（全部落地）**：
+  1. 任务书自包含、禁读源码：`templates/prompts/s4_deep_review.md`、`s5_cross_verify.md`、`s6_verify.md` 写入旧口径 id 与名称、本章事实卡命中、置信度规则、完整 schema 与样例；`scripts/issues/build_taskbooks.py` 内嵌章节正文（带段号）并预置本章已有产出；`scripts/squad.py` 的 `_prompt` 加“不要读 `scripts/` 和 README”。
+  2. 新增 `scripts/issues/validate_out.py`：一次校验 schema / 枚举 / 引文回扫 / key 覆盖，`--task` 对账 `board.json`，覆盖 S4 / S5 / 仲裁 / S6 四类产出。
+  3. `scripts/open/doctools.py` 补 `refs`（标准法规索引检索）与可配置正文渲染；S4/S5/S6 任务书写明只用它查证。
+  4. 只合并过小章：进贤 25 章 → 16 个 S4 任务组，旧的 25 份任务产出挪入 `tasks/out/_stale/`；质量门禁改为“每个章节块恰好属于一份任务书”。不合并大章（4 槽下长任务尾部空转更亏）。
+  5. 低置信（< 0.70）候选不过 S6：`build_s6_packets.build(..., min_confidence=0.70)`，补充建议标“未查证”。
+  6. 按批流水：`scripts/issues/build_s5_packets.py` / `build_s6_packets.py` 支持增量追加、按字节切批（S5 32 条/90KB、S6 24 条/110KB）；`scripts/squad.py` 的 S4→S5→仲裁→S6 按已交卷批冲刷不再等全阶段，收集只读已交卷产出；新增 `--lean`、`watch --bind TASK=RUN_ID`；`SKILL.md` 的补槽写成 next → 派出 → bind 三步；修 S8 截止时间在流水线初始化时写入而过期的 bug。
+  7. S8 改序（deep）：`scripts/open/s8_host.py` 等 S4 交卷再发线，S4 候选作为“已查出”附给读者并参与重复判定；截止时刻认领时重算；新增 `--stage prepare`。
+  8. 表题校正（共享）：进贤 19 张表里有 4 张把表题写在表格首行（跨列合并单元格），抽取把上一张表名挂了上去 → 任务书、查证工具、证据包共用“以表内首行为准”的校正，避免“引用的表不存在”误报。
+  - 验证：全量单测 **155 项 OK**（基线 136，新增 19 项：流水化冲刷、低置信不过 S6、认领排序、精简模式、watch --bind、深度档 S8 等 S4、截止时刻刷新、S4 候选进读者任务书、doctools 新命令、证据包增量与字节切批、表题校正、slots 上限）。
+- **推理档位对照（第 7 项，实测）**：同一 4 个最大 S4 组（G04/G10/G13/G14），deepseek-v4-flash，high vs low 各跑一遍，S5 第一遍用同配置评：
+
+  | 指标 | high | low |
+  |---|---|---|
+  | 墙钟（4 路） | 9.6 min（sum 35.6） | 9.5 min（sum 34.3） |
+  | 候选 | 24（B12 C12） | 24（A2 B9 C13） |
+  | 置信 < 0.70 | 0 | 4 |
+  | S5 第一遍 | keep 21 / downgrade 3 / drop 0（去重后 19） | keep 17 / downgrade 7 / drop 0（去重后 16） |
+
+  结论：**low 没省时间**（−3.7%），质量还略差（降级 7 vs 3，低置信 4 vs 0）。DeepSeek 下推理档位不是杠杆，不改 low。
+- **并发压测（第 10 项，实测）**：`scripts/squad.py` 设 `MAX_SLOTS = 16`（`--slots` 上限从 4 放开到 16，默认仍 4）。在同一 run 用 `--slots 8` 再起 8 个 S4 组（G01/G03/G05/G07/G08/G09/G15/G16，flash high），全部校验 OK（37 条候选）。8 个 done 用时 5.7–16.3 min（均 10.75，sum 86.0），墙钟 16.25 min；4 路那 4 组 8.2–9.6 min（均 8.9），墙钟 9.6 min。单位时间完成数只 +18%（8/16.25 vs 4/9.6）、单任务均时 +21%。内存：全程空闲最低 10.9 GB / 32.4 GB（均 11.9），python 峰值 1254 MB，node 峰值 1869 MB —— 内存不是瓶颈，但吞吐没翻倍。结论：**不把默认从 4 改 8**；`--slots` 最高 16 保留，仅在阶段尾部补槽或实验时用。
+- **第 8 项（验证分级）暂缓**：两臂的 S5 第一遍 drop 都是 0（high 24 → keep 21 / downgrade 3；low 24 → keep 17 / downgrade 7），验证层几乎不毙候选，实际承担的是“给定出处 + 理由 + 降级”的核验价值；C 级占多数（high C12/24、low C13/24）且 low 的 C 级仍有 10 条 keep，分级省下的时间没有误报率数据支撑，暂不改。
+- **主要改动文件**：`scripts/squad.py`、`scripts/issues/build_taskbooks.py`、`build_s5_packets.py`、`build_s6_packets.py`、`build_s5_arbitration.py`、`semantic_collect.py`、`validate_out.py`（新）、`scripts/open/doctools.py`、`scripts/open/s8_host.py`、三份 prompts + `s8_read.md`、`scripts/quality_gate.py`、`SKILL.md`、`tests/test_squad.py`、`tests/test_fixes.py`、`tests/test_open.py`、`tests/test_postreview.py`。
+
+## 24. 深档耗时优化端到端实测：进贤 54 页 157.5 → 71.4 分钟（首版）/ 84.0 分钟（终版）（2026-12-23）
+
+同一份进贤报告（54 页、358 段、19 张表），同一口径（`--mode deep --packages core,hydro --area 进贤县 --polish yes --open yes --open-tier fast --open-writeback yes --yes`），用改后的流水线在 `_run/jinxian-20261223-v2` 重跑。主会话派单只用 `scripts/squad.py --lean --json next`（DeepSeek v4 flash，reasoning_effort=high，每次 next 返回的 assignment 派一个子代理读 full.md 任务书）。
+
+### 时间账
+
+| 口径 | 墙钟 | 说明 |
+|---|---|---|
+| 旧版（优化前测的 `_run/jinxian-20261223`） | 157.5 min | 56 个子代理、累计 503 min |
+| 新版：首次派单 → 首次出报告 | 71.4 min | 21:28:37 → 22:40:00；其中含 L02 漏派空转 26.2 min |
+| 新版：首次派单 → 终版（补完仲裁+查证） | 84.0 min | 21:28:37 → 22:52:36；问题单 74 条、门禁 PASS |
+| 扣除漏派空转与 BOM 返工 | ≈ 45 min | 正常流水线的实测值（不含开发调试） |
+
+- 阶段墙钟（互相重叠，不可相加）：S4 21:28:37→21:58:46 = 30.1 min（旧 56）；S5 两遍+仲裁 21:55:38→22:13:35 = 17.9 min（旧 35.5+10）；S6 22:13:35→22:21:09 = 7.6 min（旧 30）；S8 读者 22:05:51→22:38:04 = 32.2 min（旧 13，含 L02 空转 26.2）。
+- 任务数 34（S4 深审 16 + 事实卡 1 + S5 两遍 6 + 仲裁 2 + S6 5 + S8 读者 4），旧 56。
+- 流水化生效：S4 还有 4 组没交时（21:55:38）S5 b01 已开工；S5 两遍并行；S6 最后一批只剩 7 条。S6 共查 73 条全部通过（0 拒），其中 59 条给出处（旧 179 条全过、145 条给出处）——「不拦截」没有变，所以暂缓的验证分级仍是下一步的质量/成本问题。
+- 漏派的那一条（L02）：主会话调 subagent 时漏了一次，认领后 25 分钟没心跳被租约自动回收重派（attempts 2/3），补派后约 6 分钟交卷。教训：**每次 next 返回的每个 assignment 都要真的派出**；租约兜底有效但代价是 26 分钟空槽。
+
+### 本轮端到端又暴露、并当场修掉的 bug
+
+1. **validate_out 不认 S8 读者产出**：读者照任务书校验得到「缺 candidates 数组」。`scripts/issues/validate_out.py` 加 `s8line` 类型（`S8-line-*.json`）：kind∈直接改/需补充/需核实、consequence∈高/中/低、confidence∈强/中/弱、statement 必填、loc 用 host.valid_loc 核对、原文错误要至少一条引文过 host.verify_quote、缺失要 search_terms 且至少一个有效 nearest。`tests/test_open.py` 加 `ValidateOutS8Tests`（2 项）。
+2. **run.py 重跑把开放发现冲掉**：fast 档改成只 prepare 之后，收尾重跑 `build_issues` 从 findings.json 重建 issues（44 条，source=open 的 5 条消失）。修：`resolve_open_tier` 后加 `s8_stage_for(open_tier, out)`——fast 且 `open/lines_wave1.json` 还不存在才 prepare，否则 auto（收卷 + 重新并单）。`tests/test_open.py` 加 `S8StageOnRerunTests`（3 项）。重跑后 49 条（open 5 条回来）。
+3. **UTF-8 BOM 让 30 条候选没被回收**：worker 写的 `tasks/out/S5-pass1-b01.json` 带 BOM——validate_out 用 utf-8-sig 校验通过，但 `semantic_collect.py` 用 utf-8 读整份失败（`Unexpected UTF-8 BOM ...`），32 张票（30 条 pending_s5 + 2 条 duplicate）没进来。修：`semantic_collect.py`、`build_s5_arbitration.py`、`build_s6_packets.py` 的读入统一改 `encoding='utf-8-sig'`；加 `tests/test_squad.py::WorkerJsonBomTests`。重收后又暴露 3 条 S5 两遍不一致却没有仲裁（因为 `_sync_semantic` 在 stage==collected 后直接 return）：备份 board 后把 `semantic.stage` 拨回 `s6` 并清 `arb_seen`/`s6_seen`，再 next 生成并认领 `S5-arb-b02`（3 条）与 `S6-verify-b04/b05`（21 + 7 条）；补完三批后终态 74 条（semantic 68 + open 5 + legacy42 1）。
+
+### 终版质量口径
+
+- 单测 **161 项 OK**（155 → 加 ValidateOutS8 2、S8StageOnRerun 3、WorkerJsonBom 1）。
+- `quality_gate` PASS；`writeback/verify_report.json`：ok true，comments_written 74，revisions_written 21（全 polish），accept/reject view mismatch 0，paragraphs 358；产物：`…-校审修订.docx`、校审报告.html / .md。
+- 终版 issues 74 条：by_sev A2 B26 C46；by_source semantic 68 / open 5 / legacy42 1。semantic：候选 86 → accepted 68、suggestions 9（补充建议）、supplements 9（低置信未查证）、rejected_by_s5 3、duplicate 6；S6 verified 73 ok 73 sourced 59。
+- ⚠️ **候选数 199 → 86（−57%）、问题单 127 → 74（−42%）**。结构指标（校验/门禁/回扫）全过，但没做人工漏报抽查：候选腰斩可能是任务书自包含后不再重复、也可能是过滤过头 / 建议写得更保守。**时间账是实测；质量是否等价还需要人工抽 10 条对照旧单**，别把「跑得快」当成「查得好」。
+- 未提交 git（工作区自 2026-12-22 起累积未提交）。

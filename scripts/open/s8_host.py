@@ -3,7 +3,7 @@
 
 脚本能做的都由脚本做：规划输入、发线、引文核对、预聚类、发号、两根轴→等级、轨迹统计、入单隔离。
 完整档里模型做三件事：提发现（调查员）、判真假（复核者）、定处置（定论者），三者不共享上下文。
-速审档（默认，run.py --open-tier 不给时）只要一拨读者：脚本把全文分成 4 块，每块一份附全文的任务书，
+速审档（交互启动选 1；非交互或 --yes 未指定 --open-tier 时回退）只要一拨读者：脚本把全文分成 4 块，每块一份附全文的任务书，
 读者直接在发现里写处置，脚本核对、合并、出报告——按“100 页的报告 1 小时出结果”设计（§15.18；2026-12-21 从 30 分钟放宽到 1 小时）。
 
 每跑一次按现状往下推一步，可反复调用（幂等）：
@@ -13,12 +13,13 @@
   finalize  读 tasks/out/S8-review-*.json → 三态、反证核对、两轴定级、指标
   dispose   读 tasks/out/S8-dispose-*.json → 定论：直接改 / 需补充 / 需核实 / 并入同一问题 / 认定不成立
             （没推翻的发现不再整批标“待人工判断”：能由报告自身定下来的直接定，定不下来的写清核实什么）
-  入单      （显式开启才）按定论写批注
+  入单      （默认开；--open-writeback no 只进报告，--open no 关闭整层）按定论写批注
   速审档    没有规划者、复核、定论包、归并者：发线即出读者任务书；收卷时读者写的处置过同一套核对，
             两块各报一次的同一个问题由脚本并（dispose_fast）
 
 用法：python -X utf8 scripts/open/s8_host.py --run <out>
       python -X utf8 scripts/open/s8_host.py --run <out> --stage status
+      python -X utf8 scripts/open/s8_host.py --run <out> --stage prepare   只准备（预算、章节地图、一期摘要、主审查人任务书），不发线；速审读者由派单板发线
       python -X utf8 scripts/open/s8_host.py --run <out> --stage dispose   只出/收定论包
       python -X utf8 scripts/open/s8_host.py --run <out> --stage audit --line O0041 --note '{"disposition": "verify", …}'   抽查改判
       python -X utf8 scripts/open/s8_host.py --run <out> --stage spotcheck   抽查页：直接改与 A 级条目连同原文摆出来
@@ -66,6 +67,7 @@ QUOTED = re.compile(r"[“「‘\"][^”」’\"]{0,120}[”」’\"]")
 INSTRUCTION = re.compile(r"另起一[段行]|作表题|（以下|此处删|删除此|【")
 NUMTOK = re.compile(r"\d+(?:\.\d+)*")
 PREFIX = re.compile(r"(附表|附图|表|图|式|第|条|款|项|SL|GB|DL|DB|NB|JTG|TB|SLT)$")
+_LOC = re.compile(r"(?<![A-Za-z0-9])([PT]\d{2,4})")      # 与 semantic_collect.parse_locs 同一口径
 STOP_CTX = "，。；：、,.;:！？!?（）()【】“”\"'‘’…—~～"
 # 速审档（§15.18）：一拨读者直接写处置；读者在发现里写的处置字段
 FAST = "fast"
@@ -187,6 +189,7 @@ class Host:
         self.out = self.tasks / "out"
         self.R = dt.Run(self.run_dir)
         self.cfg = load(self.run_dir / "run_config.json", {}) or {}
+        self._s4c = None                     # S4 已交卷的候选（s4_candidates，按 Host 实例缓存）
 
     # ------------------------------------------------------------ 基础
     def render(self, name, mapping):
@@ -538,6 +541,44 @@ class Host:
                  "detail": str(it.get("detail") or "")[:140]}
                 for it in self.R.issues if it.get("source") != OPEN_SOURCE and any(x in locs for x in (it.get("loc") or []))][:40]
 
+    def s4_candidates(self):
+        """深度审查（S4）已交卷的候选（还没复核）。deep 档的速审读者发线晚于 S4，这时候选还没进问题单——要等 S5 两遍
+        复核、S6 查证之后才回收——不列出来读者会把它们再报一遍（进贤实测：与 S4 重复率 0.857，没有一条独立入单）。
+        只认派单板账本里已交卷的 S4 任务；没有账本（单独跑 s8_host）时按产出文件算。"""
+        if self._s4c is not None:
+            return self._s4c
+        board = load(self.tasks / "squad" / "board.json", {}) or {}
+        done = sorted({str(t.get("output")) for t in (board.get("tasks") or {}).values()
+                       if t.get("stage") == "S4" and t.get("state") == "complete" and t.get("output")})
+        paths = [self.run_dir / p for p in done] if done else sorted(self.out.glob("S4-*.json"))
+        out = []
+        for p in paths:
+            data = load(p, {}) or {}
+            for i, c in enumerate((data.get("candidates") or []) if isinstance(data, dict) else []):
+                if not isinstance(c, dict):
+                    continue
+                loc = c.get("loc")
+                text = " ".join(map(str, loc)) if isinstance(loc, (list, tuple)) else str(loc or "")
+                out.append({"id": str(c.get("candidate_key") or f"{p.stem}#{i}"), "sev": c.get("sev"),
+                            "loc": _LOC.findall(text), "detail": str(c.get("detail") or "")[:160],
+                            "confidence": c.get("confidence")})
+        self._s4c = out
+        return out
+
+    def s4_related(self, locs):
+        """与这些定位相交的 S4 候选。id 是 candidate_key，回收后问题单条目的 semantic.candidate_key 与它相同。"""
+        return [{"id": c["id"], "s4": True, "sev": c["sev"], "loc": c["loc"], "detail": c["detail"]}
+                for c in self.s4_candidates() if any(x in c["loc"] for x in locs)]
+
+    def _unit_s4(self, u):
+        """这一块里 S4 已报的候选：定位落在块内的段落，或挂在块内段落上的表格。"""
+        pids = set(u["pids"])
+        locs = pids | {t["tid"] for t in self.R.tables if t.get("para_idx_before") in pids}
+        rows = [c for c in self.s4_candidates() if any(x in locs for x in c["loc"])]
+        if not rows:
+            return "（深度审查在这一块没有报候选）"
+        return "\n".join(f"- {c['sev']} {','.join(c['loc'][:4])}（{c['id']}）：{c['detail']}" for c in rows[:40])
+
     def _fact_chains(self, pids):
         """经过这一块的数值事实卡：同一个量在全文各处的取值与定位，读者据此跨章追查。
         项目身份类的卡不出（它们的“取值”是地名、站名这类文本碎片，当链看全是噪声；工程名等已在文档范围里）。"""
@@ -599,23 +640,60 @@ class Host:
                 dump(f, lw)
         return lines
 
-    def _write_fast(self, x, u, scope):
+    def _render_fast(self, x, u, scope):
         b = self.budget()
         rel = "\n".join(f"- {r['id']}（{r['sev']}）{','.join(r['loc'] or [])}：{r['detail']}" for r in x["phase1_related"]) or "（无）"
         head = {k: scope.get(k) for k in ("report_type_hint", "identity_cards") if scope.get(k)}
-        self.tasks.mkdir(parents=True, exist_ok=True)      # 流水线里 S4–S6 的任务书在写回之后才生成，这时 tasks/ 可能还没有
-        (self.tasks / f"S8-line-{x['line_id']}.md").write_text(self.render("s8_read", {
+        return self.render("s8_read", {
             "LINE_ID": x["line_id"], "UNIT": f"{x['unit']}/{x['n_units']}",
             "CHAPTERS": "、".join(u["chapters"]) or "（无标题）",
             "N_PARAS": len(u["pids"]), "N_CHARS": u["n_chars"], "N_TABLES": u["n_tables"],
             "RANGE": f"{u['pids'][0]}–{u['pids'][-1]}", "DEADLINE": x["deadline"][11:16],
             "MAX_STEPS": b.get("max_steps", 25), "MAX_FINDINGS": b.get("max_findings", 12),
             "DOC_SCOPE": json.dumps(head, ensure_ascii=False), "PHASE1_RELATED": rel,
+            "S4_SECTION": self._unit_s4(u),
             "FACT_CHAINS": self._fact_chains(set(u["pids"])),
             # BODY 放在最后替换：全文是原文，不让它里面的字样再被别的占位符替换
-            "BODY": self.R.block_text(u["pids"])}), encoding="utf-8")
-        dt._log(self.run_dir, {"line": x["line_id"], "event": "start", "title": x["title"],
-                               "source": x["source"], "wave": x.get("wave")})
+            "BODY": self.R.block_text(u["pids"])})
+
+    def _write_fast(self, x, u, scope, log=True):
+        self.tasks.mkdir(parents=True, exist_ok=True)      # 流水线里 S4–S6 的任务书在写回之后才生成，这时 tasks/ 可能还没有
+        (self.tasks / f"S8-line-{x['line_id']}.md").write_text(self._render_fast(x, u, scope), encoding="utf-8")
+        if log:
+            dt._log(self.run_dir, {"line": x["line_id"], "event": "start", "title": x["title"],
+                                   "source": x["source"], "wave": x.get("wave")})
+
+    def arm_deadline(self, lids):
+        """读者真正开工时才起算截止时刻，返回 {线号: 截止时刻}。
+        读者经派单板派发时，任务书在发线那一刻就写好了，排队可能等很久（deep 档要排在 S4 后面）：截止时刻却从发线起算，
+        轮到读者开工时往往已经过期，工具一步都不执行。认领时调用本方法：重算截止时刻、重写任务书里的时间与
+        open/deadline.json。已经交卷的线不动。"""
+        lids = {str(x) for x in (lids or [])}
+        if not lids:
+            return {}
+        deadline = (_dt.datetime.now() + _dt.timedelta(minutes=int(self.budget().get("deadline_min", 22)))).isoformat(timespec="seconds")
+        units = {i + 1: u for i, u in enumerate(self.fast_units())}
+        scope = load(self.odir / "scope.json", {}) or {}
+        dl = load(self.odir / "deadline.json", {}) or {}
+        out = {}
+        for lf in self.odir.glob("lines_wave*.json"):
+            lw = load(lf, {}) or {}
+            hit = False
+            for ln in lw.get("lines") or []:
+                if ln.get("line_id") not in lids or (self.out / f"S8-line-{ln['line_id']}.json").exists():
+                    continue
+                u = units.get(ln.get("unit"))
+                if not u:
+                    continue
+                ln["deadline"] = deadline
+                dl[ln["line_id"]] = deadline
+                self._write_fast(ln, u, scope, log=False)
+                out[ln["line_id"]] = deadline
+                hit = True
+            if hit:
+                dump(lf, lw)
+        dump(self.odir / "deadline.json", dl)
+        return out
 
     def finalize_fast(self, wave):
         """速审档没有复核：发现原样保留，标“未经独立复核”；与一期的重复按定位相交判（口径同完整档的兜底）。"""
@@ -870,6 +948,9 @@ class Host:
                 else:
                     rec["loc"] = rec["loc"] or rec["nearest"][:2]
                     rec["related_phase1"] = self.phase1_related(rec["loc"])
+                    # 深度审查已报、还没回收进问题单的候选也算“已查出”：读者再报同一个问题的不新开条目，
+                    # 等候选回收后挂到它上面作补充（writeback 按 semantic.candidate_key 对回）
+                    rec["related_phase1"] += self.s4_related(rec["loc"])
                     findings.append(rec)
             for x in (data.get("doubts") or []) if isinstance(data, dict) else []:
                 if isinstance(x, dict) and x.get("note"):
@@ -1369,6 +1450,8 @@ class Host:
                    audit_reason=str(rec.get("audit_reason") or "").strip())
         if rec.get("edits"):
             new["edits"] = rec["edits"]
+        if isinstance(rec.get("rebuttal"), list):
+            new["rebuttal"] = rec["rebuttal"]
         if new["disposition"] == old.get("disposition") and not new.get("audit_reason"):
             return False, "处置没变，也没写改判理由"
         checked, why = self._check_disposition(new, set(), None)
@@ -1670,6 +1753,9 @@ class Host:
             if m:
                 max_id = max(max_id, int(m.group(1)))
         by_id = {it.get("id"): it for it in issues}
+        # S4 候选回收后才有问题编号：dup_of_phase1 里记的是 candidate_key，按 semantic.candidate_key 对回
+        by_cand = {str((it.get("semantic") or {}).get("candidate_key")): it for it in issues
+                   if isinstance(it.get("semantic"), dict) and (it.get("semantic") or {}).get("candidate_key")}
         n = 0
 
         def _text(f):
@@ -1680,8 +1766,9 @@ class Host:
             if f.get("dup_of_phase1"):
                 fact, todo = _text(f)
                 for iid in f["dup_of_phase1"]:       # 与一期重复：挂到对应条目作补充，不新开条目
-                    if iid in by_id:
-                        by_id[iid].setdefault("open_supplements", []).append({"open_id": f["id"], "statement": f"{fact} {todo}"})
+                    tgt = by_id.get(iid) or by_cand.get(str(iid))
+                    if tgt is not None:
+                        tgt.setdefault("open_supplements", []).append({"open_id": f["id"], "statement": f"{fact} {todo}"})
                 continue
             max_id += 1
             n += 1
@@ -1905,7 +1992,7 @@ def main():
             pass
     ap = argparse.ArgumentParser(description="开放审查层主持脚本")
     ap.add_argument("--run", default="")
-    ap.add_argument("--stage", default="auto", choices=["auto", "status", "repeat", "launch-queued", "dispose", "audit", "spotcheck", "dispatch"])
+    ap.add_argument("--stage", default="auto", choices=["auto", "status", "prepare", "repeat", "launch-queued", "dispose", "audit", "spotcheck", "dispatch"])
     ap.add_argument("--line", default="", help="--stage repeat 用：要原样重发的线号；--stage audit 用：抽查改判的发现编号；"
                                                "--stage spotcheck 用：只看这一条")
     ap.add_argument("--wave", type=int, default=1, help="--stage launch-queued 用：把哪一波的排队线发出去（默认 1）")
@@ -1932,6 +2019,12 @@ def main():
         for t in summary.get("two_pass") or []:
             print(f"[s8_host] 两遍重合度 线 {t['line']}/{t['repeat_line']}：{t['a_matched']}/{t['a']} 与 "
                   f"{t['b_matched']}/{t['b']}，重合度 {t['overlap_rate']}")
+        return 0
+    if a.stage == "prepare":
+        # 只准备（预算、章节地图、范围、一期摘要、主审查人任务书），不发线。速审读者由派单板发线：任务书在认领那一刻
+        # 才生成、截止时刻从那一刻起算；deep 档还要等 S4 交齐（squad._sync_s8）
+        H.prepare()
+        print(f"[s8_host] 已准备 open/（档位 {TIER_LABEL.get(H.tier(), H.tier())}）；发线由 scripts/squad.py next 完成")
         return 0
     if a.stage == "spotcheck":
         H.spotcheck(a.line.strip() or None)

@@ -6,9 +6,12 @@ S5 复核要逐条回查原文；若让模型自己对每条候选去 doc.json /
 前后段、表格网格”预先打包成批次文件，S5 每批只读一个文件、只写一个文件。
 
 用法:
-  python scripts/issues/build_s5_packets.py --run _run/xishan [--batch-size 32]
+  python scripts/issues/build_s5_packets.py --run _run/xishan [--batch-size 32] [--max-bytes 92160] [--incremental]
 输入: <run>/tasks/out/S4-*.json（candidates；强条 results 按回收器口径转成候选）
 输出: <run>/tasks/s5_packets/batchNN.json、index.json
+
+2026-12-23：--incremental 保留已有批次、只为还没打包的候选追加新批（派单板流水用：S4 交一组就打一包，
+S5 不必等全部 S4 交齐）；批的字节数到了 --max-bytes 也收批。collect_packets / existing_keys 供派单板直接调用。
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 import semantic_collect as sc  # noqa: E402
+from doc_text import table_caption  # noqa: E402
 
 PARA_MAX = 1500      # 段落全文上限，超出则取引文前后窗口
 WINDOW = 500
@@ -30,6 +34,7 @@ TABLE_ROWS = 18         # 表格打包的行数上限
 TABLE_KEEP_HEAD = 4     # 始终保留的表头行数
 TABLE_AROUND = 6        # 引文所在行前后各带几行
 GRID_ROWS, GRID_COLS, CELL_MAX = 18, 16, 240
+S5_MAX_BYTES = 90 * 1024   # 一批证据包的字节数上限（到了就收批，见 _chunk）
 
 
 def _clip(text, n):
@@ -112,7 +117,7 @@ def _table_evidence(doc, tid, quote):
             s = _cell(c)
             cells.append(s if len(s) <= CELL_MAX or (q and q in s) else s[:CELL_MAX] + '…')
         rows.append(cells)
-    ev = {'kind': 'table', 'tid': tid, 'caption': t.get('caption') or '',
+    ev = {'kind': 'table', 'tid': tid, 'caption': table_caption(t)[0],
           'nrows': n, 'ncols': t.get('ncols'), 'grid': rows, 'row_idx': keep}
     if len(keep) < n:
         ev['note'] = (f'共 {n} 行，此处只带表头与引文所在行前后各 {TABLE_AROUND} 行'
@@ -123,8 +128,25 @@ def _table_evidence(doc, tid, quote):
     return ev
 
 
-def build(run: Path, batch_size: int = 32):
-    out_dir = run / 'tasks' / 'out'
+def _chunk(items, max_count, max_bytes=0, min_count=8):
+    """按条数切批；给了 max_bytes 时，再加一条就会超且本批已有 min_count 条，也收批。
+    候选的证据长短悬殊：进贤实测同样 32 条的一批，小的 60KB、大的 84KB，耗时 7 分钟对 12 分钟；
+    S6 更明显（88KB 对 184KB，7 分钟对 17 分钟）。只按条数切，最慢的一批决定这一阶段的收尾时间。"""
+    batches, cur, cur_bytes = [], [], 0
+    for it in items:
+        n = len(json.dumps(it, ensure_ascii=False, indent=1).encode("utf-8")) + 64
+        if cur and (len(cur) >= max_count or (max_bytes and len(cur) >= min_count and cur_bytes + n > max_bytes)):
+            batches.append(cur)
+            cur, cur_bytes = [], 0
+        cur.append(it)
+        cur_bytes += n
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def collect_packets(run: Path, files=None):
+    """把 S4 候选（以及强条、计算命题按回收器口径转成的候选）逐条配上证据。files 给了只读这些产出文件。"""
     doc = sc.load(run / 'extract' / 'doc.json', {}) or {}
     docidx = sc.doc_index(doc)
     calc_checks = sc.load(run / 'calc' / 'calc_checks.json', None)
@@ -134,8 +156,10 @@ def build(run: Path, batch_size: int = 32):
     reqs = sc.load(sc.ROOT / 'references' / 'requirements.json', []) or []
     req_names = {str(r.get('id')): str(r.get('name') or '') for r in reqs if isinstance(r, dict)}
 
+    out_dir = run / 'tasks' / 'out'
+    paths = [Path(f) if Path(f).is_absolute() else run / f for f in files] if files else sorted(out_dir.glob('*.json'))
     packets, skipped = [], []
-    for p in sorted(out_dir.glob('*.json')):
+    for p in paths:
         low = p.stem.lower()
         if low.startswith(('s5', 's6', 's6b')):
             continue
@@ -170,28 +194,58 @@ def build(run: Path, batch_size: int = 32):
                 # 引文不在可见范围（多格拼接、跨行等）：复核者必须读完整表格/段落，不能据残表下结论
                 'quote_outside_evidence': not _quote_visible(ev, quote),
             })
+    return packets, skipped
 
+
+def existing_keys(pdir: Path) -> set:
+    idx = sc.load(pdir / 'index.json', {}) or {}
+    return {str(k) for b in idx.get('batches') or [] for k in b.get('keys') or []}
+
+
+def build(run: Path, batch_size: int = 32, max_bytes: int = S5_MAX_BYTES, incremental: bool = False, files=None,
+          keep_tail: bool = True):
+    """keep_tail=False（派单板流水时用）：末尾那个不到半批的零头先不打包，留给后面的候选凑成一批——
+    反正最后一批都要等最后一组 S4 交卷才发得出去，零头早发只会多出两个任务、各担一份固定开销。"""
+    run = Path(run)
+    packets, skipped = collect_packets(run, files)
     pdir = run / 'tasks' / 's5_packets'
     pdir.mkdir(parents=True, exist_ok=True)
-    for old in pdir.glob('batch*.json'):
-        old.unlink()
-    batches = []
-    for b, start in enumerate(range(0, len(packets), batch_size), 1):
-        chunk = packets[start:start + batch_size]
+    idx = sc.load(pdir / 'index.json', {}) or {}
+    old_batches = list(idx.get('batches') or []) if incremental else []
+    if not incremental:
+        for old in pdir.glob('batch*.json'):
+            old.unlink()
+    else:
+        have = {k for b in old_batches for k in b.get('keys') or []}
+        packets = [x for x in packets if x['candidate_key'] not in have]
+        skipped = list(idx.get('skipped_invalid') or []) + skipped
+    # 增量模式下同一份产出会被看多次：没过校验的、引文不在可见范围的，按 key 去重
+    skipped = list({s['candidate_key']: s for s in skipped}.values())
+    batches = list(old_batches)
+    chunks = _chunk(packets, batch_size, max_bytes)
+    held = 0
+    if not keep_tail and len(chunks) > 1 and len(chunks[-1]) * 2 < batch_size:
+        held = len(chunks.pop())
+    for b, chunk in enumerate(chunks, len(old_batches) + 1):
         name = f'batch{b:02d}.json'
         (pdir / name).write_text(json.dumps({'batch': b, 'candidates': chunk}, ensure_ascii=False, indent=1),
                                  encoding='utf-8')
         batches.append({'file': f'tasks/s5_packets/{name}', 'count': len(chunk),
                         'keys': [x['candidate_key'] for x in chunk]})
-    index = {'schema': 'dr-dr/s5-packets@1', 'total': len(packets), 'batch_size': batch_size,
-             'batches': batches, 'skipped_invalid': skipped,
-             'quote_outside_evidence': [x['candidate_key'] for x in packets if x.get('quote_outside_evidence')]}
+    total = sum(x['count'] for x in batches)
+    outside = list(dict.fromkeys(list(idx.get('quote_outside_evidence') or []) if incremental else [] +
+                                 [x['candidate_key'] for x in packets if x.get('quote_outside_evidence')]))
+    index = {'schema': 'dr-dr/s5-packets@1', 'total': total, 'batch_size': batch_size, 'max_bytes': max_bytes,
+             'batches': batches, 'skipped_invalid': skipped, 'quote_outside_evidence': outside,
+             'held_tail': held}
     (pdir / 'index.json').write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding='utf-8')
     n_out = len(index['quote_outside_evidence'])
-    print(f'[build_s5_packets] 候选 {len(packets)} 条 → {len(batches)} 批（每批 ≤{batch_size}）；'
-          f'基础校验未通过 {len(skipped)} 条（不会进入 S5）；'
-          f'引文不在证据可见范围 {n_out} 条（已标 quote_outside_evidence，复核须读完整表/段）')
-    for b in batches:
+    added = f'；本次新增 {sum(x["count"] for x in batches[len(old_batches):])} 条' if incremental else ''
+    print(f'[build_s5_packets] 候选 {total} 条 → {len(batches)} 批（每批 ≤{batch_size}'
+          + (f' 且 ≤{max_bytes // 1024}KB' if max_bytes else '') + f'{added}）；'
+          + f'基础校验未通过 {len(skipped)} 条（不会进入 S5）；'
+          + f'引文不在证据可见范围 {n_out} 条（已标 quote_outside_evidence，复核须读完整表/段）')
+    for b in batches[len(old_batches):]:
         print(f"   {b['file']}: {b['count']} 条")
     return index
 
@@ -200,8 +254,10 @@ def main():
     ap = argparse.ArgumentParser(description='为 S5 交叉验证生成证据包')
     ap.add_argument('--run', required=True)
     ap.add_argument('--batch-size', type=int, default=32)
+    ap.add_argument('--max-bytes', type=int, default=S5_MAX_BYTES, help='一批的字节数上限（0 表示不限）')
+    ap.add_argument('--incremental', action='store_true', help='保留已有批次，只为还没打包的候选追加新批')
     a = ap.parse_args()
-    build(Path(a.run).resolve(), max(1, a.batch_size))
+    build(Path(a.run).resolve(), max(1, a.batch_size), max(0, a.max_bytes), a.incremental)
     return 0
 
 

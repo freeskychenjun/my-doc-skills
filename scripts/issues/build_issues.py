@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import difflib
 import json
 import re
@@ -29,6 +30,8 @@ import sys
 from collections import Counter, OrderedDict
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+
+from fact_review import audit_coverage, load_fact_notes, review_conflicts
 
 SUPSUB = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉", "01234567890123456789")
 
@@ -387,10 +390,12 @@ def _table_ctx(m):
     return f"行 {m.get('rowlabel') or m.get('row')}，列 {m.get('colheader') or m.get('col')}"
 
 
-def fact_issues(facts, conflicts, doc):
+def fact_issues(facts, conflicts, doc, review=None):
     """事实卡冲突 → 统一条目。多数派明确且 policy=revise_if_majority 的少数派进修订，其余批注。
 
-    返回 (issues, dropped)。定位在表格的冲突不再静默丢弃：表格单元格不做段落修订，降级为批注。
+    返回 (issues, dropped, cleared)。S4-facts 复核为「口径不同/不成立」的冲突
+    撤下所有 facts 条目（转报告口径说明）；其余合法复核追加到 detail。
+    定位在表格的冲突不静默丢弃：表格单元格不做段落修订，降级为批注。
     """
     paras = {p["pid"]: p for p in doc["paragraphs"]}
     tables = {t.get("tid"): t for t in (doc.get("tables") or []) if t.get("tid")}
@@ -512,17 +517,62 @@ def fact_issues(facts, conflicts, doc):
                 continue
         vals_desc = "；".join(
             f"{_fmt(c.get('value'))}{unit}：{'、'.join(c.get('locs', []))}（{c.get('count')} 处）" for c in clusters)
+        clear_majority = (majority is not None and cf.get("majority_count", 0) >= 2
+                          and cf.get("majority_count", 0) > cf.get("total", 0) / 2)
+        if clear_majority and not is_majority:
+            detail_tail = (f"{summ}。多数派明确（{cf.get('majority_count')}/{cf.get('total')}），"
+                           f"但该字段策略为仅批注，不自动修订。取值分布——{vals_desc}")
+        else:
+            detail_tail = f"{summ}。无明确多数派，不自动修订，请核实统一。取值分布——{vals_desc}"
         out.append({
             "pkg": "core", "req": "fact_consistency",
             "req_name": f"跨章事实卡一致性·{key}", "sev": "B", "evi": "E3",
             "loc": locs, "quote": actual,
-            "detail": f"{summ}。各值各执一词/无多数派，不自动修订，请核实统一。取值分布——{vals_desc}",
+            "detail": detail_tail,
             "suggest": f"核实 {key} 的权威取值并统一各章表述；未核实前保持原文，仅作批注。",
             "fix": "comment", "source": "facts", "fact_key": key,
             "fact_conflict": {"status": cf.get("status"), "unit": unit,
                               "clusters": [{"value": c.get("value"), "count": c.get("count"), "locs": c.get("locs", [])} for c in clusters]},
         })
-    return out, dropped
+    decisions = (review or {}).get("decisions") or {}
+    cleared = []
+    if decisions:
+        removed_by_key = {}
+        for it in out:
+            k = str(it.get("fact_key") or "")
+            if k in decisions and decisions[k].get("action") == "clear":
+                removed_by_key.setdefault(k, []).append(it)
+        kept = []
+        for it in out:
+            k = str(it.get("fact_key") or "")
+            d = decisions.get(k)
+            if not d:
+                kept.append(it)
+                continue
+            if d.get("action") == "clear":
+                continue
+            note = (f" S4 事实卡复核（{d.get('judgement')}）：{d.get('rationale')}"
+                    f"（依据：{'、'.join(d.get('evidence_locs') or [])}）")
+            it["detail"] = str(it.get("detail") or "").rstrip() + note
+            it["fact_review"] = {
+                "judgement": d.get("judgement"), "rationale": d.get("rationale"),
+                "evidence_locs": d.get("evidence_locs") or [],
+                "task_id": d.get("task_id"), "file": d.get("file"),
+            }
+            kept.append(it)
+        for k, d in decisions.items():
+            if d.get("action") != "clear":
+                continue
+            gone = removed_by_key.get(k, [])
+            c = dict(d)
+            c["removed_count"] = len(gone)
+            c["removed_issues"] = [{
+                "loc": it.get("loc"), "fix": it.get("fix"), "sev": it.get("sev"),
+                "req_name": it.get("req_name"), "quote": it.get("quote"),
+            } for it in gone]
+            cleared.append(c)
+        out = kept
+    return out, dropped, cleared
 
 
 def _lit_present(text, raw):
@@ -652,12 +702,20 @@ def main():
     calc = json.loads(calc_path.read_text(encoding="utf-8")) if calc_path.exists() else []
 
     leg, excluded = legacy_issues(findings, doc, raw_texts)
-    f_iss, f_dropped = fact_issues(facts, conflicts, doc)
+    notes = load_fact_notes(out_dir / "tasks" / "out")
+    f_review = review_conflicts(notes, conflicts, doc)
+    f_iss, f_dropped, f_cleared = fact_issues(facts, conflicts, doc, review=f_review)
     c_iss, down, c_unverified = calc_issues(calc, doc)
     if f_dropped:
         print(f"[build_issues] 警告：{len(f_dropped)} 条事实冲突未能生成条目（定位或引文回扫不到），详见 issues_stats.json")
     if c_unverified:
         print(f"[build_issues] 警告：{len(c_unverified)} 条计算命题未通过回扫，未入问题单，详见 issues_stats.json")
+    if f_cleared:
+        _nclr = sum(int(c.get("removed_count") or 0) for c in f_cleared)
+        print(f"[build_issues] S4 事实卡复核撤单 {len(f_cleared)} 个冲突 / {_nclr} 条问题（转为报告口径说明）："
+              + "、".join(str(c.get("key")) for c in f_cleared))
+    if f_review.get("invalid"):
+        print(f"[build_issues] 警告：{len(f_review['invalid'])} 条 S4 事实卡复核字段未通过校验，未采用、冲突保留")
 
     all_iss = leg + f_iss + c_iss
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -693,6 +751,22 @@ def main():
         print(f"[build_issues] ERROR numeric_guard 失败: {e}")
         raise
 
+    coverage = audit_coverage(conflicts, all_iss, f_review)
+    f_counts = dict(f_review.get("counts") or {})
+    f_counts["cleared_issues"] = sum(int(c.get("removed_count") or 0) for c in f_cleared)
+    f_counts["missing_coverage"] = len(coverage["missing"])
+    f_counts["inconsistent_coverage"] = len(coverage["inconsistent"])
+    result_doc = dict(f_review)
+    result_doc["clearances"] = f_cleared
+    result_doc.update({"schema": "dr-dr/fact-review-result@1",
+                       "generated_at": _dt.datetime.now().isoformat(timespec="seconds"),
+                       "counts": f_counts, "coverage": coverage})
+    (out_dir / "fact_review_result.json").write_text(
+        json.dumps(result_doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    if coverage["missing"] or coverage["inconsistent"]:
+        print(f"[build_issues] 警告：事实冲突去向核对 missing={len(coverage['missing'])} "
+              f"inconsistent={len(coverage['inconsistent'])}，详见 fact_review_result.json")
+
     for i, it in enumerate(all_iss, 1):
         # 字段顺序固定，便于人读
         order = ["id", "pkg", "req", "req_name", "sev", "evi", "loc", "quote", "detail",
@@ -722,6 +796,13 @@ def main():
         "legacy_relocated": sum(1 for it in leg if it.get("quote_repair") == "relocated"),
         "fact_issues": len(f_iss), "calc_issues": len(c_iss),
         "fact_conflicts": len(conflicts), "fact_conflicts_dropped": f_dropped,
+        "fact_review": {"reviewed_fields": f_counts.get("reviewed_fields", 0),
+                        "cleared_conflicts": f_counts.get("clear", 0),
+                        "annotated_conflicts": f_counts.get("annotate", 0),
+                        "cleared_issues": f_counts.get("cleared_issues", 0),
+                        "invalid_fields": f_counts.get("invalid", 0),
+                        "missing_coverage": f_counts.get("missing_coverage", 0),
+                        "inconsistent_coverage": f_counts.get("inconsistent_coverage", 0)},
         "calc_downgraded": down, "calc_unverified": c_unverified,
         "numeric_guard": ({"evaluated": guard_report["evaluated"], "passed": guard_report["passed"],
                            "downgraded": guard_report["downgraded"]} if guard_report else {}),
