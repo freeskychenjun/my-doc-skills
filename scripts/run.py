@@ -494,6 +494,11 @@ def main():
                                                    "--run", out, "--in", stage, "--out", final])
         if rc != 0:
             return finish(rc, "[FAIL] attach_comments 失败")
+        att = load(out / "writeback" / "attach_report.json", {}) or {}
+        if att.get("briefs_fallback"):
+            r.log(f"[警告] S7 批注提要未生效：{att.get('briefs_fallback')}/{att.get('comment_issues')} 条批注走确定性兜底"
+                  f"（按字截断，常见半句结尾「…」）。先跑 comment_briefs.py --run <out> --prepare，把任务书交给子代理写 "
+                  f"tasks/out/S7-comment-brief.json，--collect 后重跑本脚本（带 --semantic-collect）。")
         rc = r.step("6/8 写回终检 (verify_revisions)", [PY, ROOT / "scripts/writeback/verify_revisions.py",
                                                     "--run", out, "--docx", final])
         if rc != 0:

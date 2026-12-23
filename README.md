@@ -813,3 +813,14 @@ python -X utf8 scripts/squad.py --run <out> wait --timeout 600             # 无
 - 终版 issues 74 条：by_sev A2 B26 C46；by_source semantic 68 / open 5 / legacy42 1。semantic：候选 86 → accepted 68、suggestions 9（补充建议）、supplements 9（低置信未查证）、rejected_by_s5 3、duplicate 6；S6 verified 73 ok 73 sourced 59。
 - ⚠️ **候选数 199 → 86（−57%）、问题单 127 → 74（−42%）**。结构指标（校验/门禁/回扫）全过，但没做人工漏报抽查：候选腰斩可能是任务书自包含后不再重复、也可能是过滤过头 / 建议写得更保守。**时间账是实测；质量是否等价还需要人工抽 10 条对照旧单**，别把「跑得快」当成「查得好」。
 - 未提交 git（工作区自 2026-12-22 起累积未提交）。
+
+## 25. 用户反馈「HTML 里的问题没进 Word」→ 实为 S7 批注提要漏做、兜底截断（2026-12-23 晚）
+
+用户反馈：`校审报告.html` 的 74 条问题「很多没有反映到校审修订.docx」。核对：74 条 `fix=comment` 的批注与锚点一条不少（comments.xml 74 条、commentRangeStart/End 各 74），但 `writeback/attach_report.json` 里 `briefs_used=0`、`briefs_fallback=74`，40/74 条批注结尾是「…」的半句（如「…改为“在余干县大溪…”」）。根因：§24 的端到端重跑走完了派单/回收/写回，却漏了 SKILL.md 步骤 7 的 S7 批注提要（`comment_briefs.py --prepare/--collect`），写回时静默回落 `comment_format._fallback_brief`，把 `suggest` 按 22/24 字硬截断。
+
+处置：
+
+- 补做 S7：`comment_briefs.py --prepare` 生成 74 条任务书；拆两半（37+37）派两个 flash 子代理写 `title ≤22 / advice ≤24`，合并 `tasks/out/S7-comment-brief.json` 后 `--collect` 通过（issues 74、briefs 74、missing/errors 空，`writeback/comment_briefs.json` 已落）。
+- 重跑 `run.py`（参数同 §24，**必须带 `--semantic-collect`**）：中途漏带时 build_issues 把语义问题冲掉、issues 74→6，带上即恢复 74。终版 attach：`briefs_used 74 / briefs_fallback 0 / briefs_stale 0`；verify ok、comments 74、revisions 21；抽读 comments.xml 已是新提要（如「【重要】大溪渡误属进贤县｜建议：改为余干县，复核大溪渡、瑞洪区属」）。
+- 护栏：`attach_comments.py` 与 `run.py` 在 briefs_fallback>0 时打印 `[警告] S7 批注提要未生效`；SKILL.md 步骤 7 改成「交付前必做」并要求 `attach_report.briefs_fallback == 0`，同时写明 run.py 重跑收尾必须带 `--semantic-collect`。单测 161 项 OK。
+- 仍按设计只在 HTML 的：`supplements.json` 的低置信补充建议 9 条（不写批注）；S8 的 14 条保留发现里 5 条新开问题（I0070–I0074，进 74 条、有批注），另 9 条拆成 36 段 `open_supplements` 并入 12 条既有问题（I0016/I0021/I0022/I0035/I0036/I0038/I0042/I0043/I0046/I0047/I0048/I0053），只在 HTML 对应问题下，不进 Word 批注。

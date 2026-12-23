@@ -161,6 +161,12 @@ def main():
                                            "skipped", "extra_skipped")},
                      ensure_ascii=False, indent=1))
     print("out: " + str(out))
+    if brief_fallback:
+        # 兜底摘要是按字截断的（常见「…在余干县大溪…」这种半句），读者会以为问题没写全。
+        # 2026-12-23 进贤实测：跳过 S7 提要时 74 条全部走兜底、40 条带省略号，用户反馈「HTML 里的问题没进 Word」。
+        print(f"[警告] S7 批注提要未生效：{brief_fallback}/{issues_with_comment} 条批注走确定性兜底（截断成半句）。"
+              f"先跑 comment_briefs.py --run <out> --prepare，写好 tasks/out/S7-comment-brief.json 并 --collect，"
+              f"再重跑写回；交付前 attach_report.briefs_fallback 应为 0。")
     if (skipped or extra_skipped or added != issues_with_comment
             or extra_added != len(extra) or after != expected):
         sys.exit(1)
