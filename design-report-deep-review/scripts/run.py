@@ -101,14 +101,11 @@ def resolve_open(a, interactive):
 
 def resolve_open_writeback(a, open_on, interactive):
     """开放审查过了复核的发现是否写入 Word 批注（仅批注，不改字）：2026-12-22 起默认写。
-    `--open no` 时恒为 False；`--open-writeback no` 只进报告；auto 交互时问一句（默认是），
-    非交互 / `--yes` 也取是。"""
+    `--open no` 时恒为 False；`--open-writeback no` 只进报告；默认写、不在启动确认里询问（用户口径）。"""
     if not open_on:
         return False
     if a.open_writeback != "auto":
         return a.open_writeback == "yes"
-    if interactive:
-        return ask("   开放审查过了复核的发现是否写入 Word 批注？", True)
     return True
 
 
@@ -145,6 +142,66 @@ def resolve_open_tier(a, interactive=False):
     if t == "auto":
         t = ask_open_tier() if interactive else "fast"
     return {"full": "standard"}.get(t, t)
+
+
+def stdin_is_tty():
+    """stdin 是否真的是交互终端。Windows 下 NUL(DEVNULL) 的 isatty() 也会返回 True，
+    用 GetConsoleMode 区分真正的控制台句柄（agent 在 shell 里跑、重定向 NUL 都算非交互）。"""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+    except Exception:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            import msvcrt
+            h = msvcrt.get_osfhandle(sys.stdin.fileno())
+            mode = ctypes.c_uint32()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(h, ctypes.byref(mode)))
+        except Exception:
+            return False
+    return True
+
+
+MODE_ASK = "0. 是否用整章深度档（--mode deep，按二/三级标题切整章出任务书）？"
+
+
+def resolve_mode(a, interactive):
+    """校审深度：fast=常规（按旧证据切片），deep=整章深度；交互时必问（默认取当前值），非交互按传入值。"""
+    if interactive:
+        return "deep" if ask(MODE_ASK, a.mode == "deep") else "fast"
+    return a.mode
+
+
+def needs_startup_confirmation(a, interactive, saved_cfg):
+    """非交互且未 --yes、且这个运行目录还没确认过 → 返回 True（不静默按默认值开跑）。
+    交互启动会逐项询问；--yes 表示已获用户确认、接受这些选择/默认；
+    已经确认过并跑过的运行目录（run_config.json 里 confirmed=true），重跑沿用确认。"""
+    if interactive or getattr(a, "yes", False):
+        return False
+    return not bool((saved_cfg or {}).get("confirmed"))
+
+
+def startup_checklist(docx, out, a, rec_packages):
+    """非交互启动且尚未确认时打印的待确认清单：由用户拍板，脚本不替他决定。"""
+    lines = [
+        "=" * 70,
+        "[待确认] 当前不是交互终端，也没有传 --yes：不会按默认值静默开跑。",
+        "请先把下面这些选项（含默认值/推荐值）给用户确认，得到答复后再带对应显式参数和 --yes 重跑（或让用户在交互终端里跑）：",
+        "",
+        f"  1. 校审深度 --mode：fast（常规，按旧证据切片）/ deep（整章深度，按章切块）   [默认 fast，当前 {a.mode}]",
+        f"  2. 逐段润色 --polish：yes / no                                            [默认 yes，当前 {a.polish}]",
+        f"  3. 强制性条文逐条对照 --strong-articles：yes / no（只生成任务书）          [默认 no，当前 {a.strong_articles}]",
+        f"  4. 检查包 --packages：core,hydro,reservoir                                [推荐 {','.join(rec_packages)}，当前 {a.packages or '自动推荐'}]",
+        f"  5. 开放审查 --open：yes / no；档位 --open-tier：fast 速审约1小时 / full 完整约8小时 / deep 深度约12小时  [默认 yes + 速审，当前 open={a.open} tier={a.open_tier}]",
+        "",
+        "确认后示例：",
+        f'  python -X utf8 scripts/run.py "{docx}" --out "{out}" --mode <fast|deep> --polish <yes|no> --strong-articles <yes|no> --packages <...> --open <yes|no> --open-tier <...> --yes',
+        "（--yes 表示已获用户确认、接受以上选择/默认；已经确认过并跑过的运行目录，重跑可省略 --yes）",
+        "=" * 70,
+    ]
+    return "\n".join(lines)
 
 
 def s8_stage_for(open_tier, out):
@@ -222,13 +279,14 @@ def main():
     ap.add_argument("--area", default="两湖",
                     help="事实卡绑定的对象名（替换字段作用域里的 {area}；水库包 object_bind 字段也用它）；默认“两湖”即安徽样例，如 --area 瓦埠湖 / --area 七星水库")
     ap.add_argument("--mode", choices=["fast", "deep"], default="fast",
-                    help="快速档=按旧证据切片生成 S4 任务书；深度档=按整章切出 tasks/chapters/CHxx.json 并逐章生成任务书（事实卡/计算复核两档都跑）")
+                    help="快速档=按旧证据切片生成 S4 任务书；深度档=按整章切出 tasks/chapters/CHxx.json 并逐章生成任务书（事实卡/计算复核两档都跑）；交互启动时必问")
     ap.add_argument("--polish", choices=["auto", "no", "yes"], default="auto",
                     help="启动确认 1：逐段润色（2026-12-23 起默认开；auto=交互时确认默认是；非交互或 --yes 取是；--polish no 关闭）")
     ap.add_argument("--strong-articles", choices=["auto", "no", "yes"], default="auto",
                     help="启动确认 2：强制性条文逐条对照（默认否；交互时询问）")
     ap.add_argument("--packages", default="", help="启动确认 3：检查包（默认按标题自动推荐）")
-    ap.add_argument("--yes", "-y", action="store_true", help="接受默认/显式选择，不交互确认")
+    ap.add_argument("--yes", "-y", action="store_true",
+                    help="表示已获用户确认、接受这些选择/默认，不交互确认；非交互且未 --yes 时脚本会打印待确认清单并退出（exit 2），不静默按默认值开跑")
     ap.add_argument("--no-writeback", action="store_true", help="只跑到问题单，不写回 docx（调试）")
     ap.add_argument("--skip-gate", action="store_true", help="跳过质量门禁（调试）")
     ap.add_argument("--semantic-min-confidence", type=float, default=0.70,
@@ -250,6 +308,12 @@ def main():
     if not docx.exists():
         ap.error(f"docx 不存在: {docx}")
     out = Path(a.out).resolve() if a.out else ROOT / "_run" / docx.stem
+    # ---- 启动前确认护栏：非交互且未 --yes、且该运行目录还没确认过 → 不静默按默认值开跑 ----
+    _interactive = stdin_is_tty() and not a.yes
+    _saved_cfg = load(out / "run_config.json", {}) or {}
+    if needs_startup_confirmation(a, _interactive, _saved_cfg):
+        print(startup_checklist(docx, out, a, recommend_packages(docx)))
+        return 2
     out.mkdir(parents=True, exist_ok=True)
     # 复用运行目录时清掉上一轮的门禁/终检报告，避免 --skip-gate 或 --no-writeback 时读到旧 PASS
     for _stale in ("gate/gate_report.json", "writeback/verify_report.json",
@@ -275,11 +339,14 @@ def main():
     if unknown:
         ap.error(f"未知检查包: {unknown}")
 
-    _interactive = bool(sys.stdin.isatty()) and not a.yes
+    mode = resolve_mode(a, _interactive)
     polish = resolve_polish(a, _interactive)
     strong = resolve_strong(a, _interactive)
     if not a.packages and _interactive:
-        ans = input(f"3. 检查包自动推荐为 {','.join(packages)}；要修改请直接输入（如 core,hydro），回车接受：").strip()
+        try:
+            ans = input(f"3. 检查包自动推荐为 {','.join(packages)}；要修改请直接输入（如 core,hydro），回车接受：").strip()
+        except (EOFError, OSError):
+            ans = ""
         if ans:
             packages = [x.strip() for x in ans.split(",") if x.strip()]
             if "core" not in packages:
@@ -300,7 +367,7 @@ def main():
                                     "强制性条文逐条对照": "是" if strong else "否（默认）",
                                      "检查包": packages, "开放审查（S8）": ("是（" + OPEN_TIER_NOTE.get(open_tier, open_tier) + "）" if open_on else "否"),
                                      "开放写回Word批注": "是" if open_wb else "否",
-                                    "档位": a.mode, "自动接受": bool(a.yes)}, ensure_ascii=False))
+                                    "校审深度": mode, "自动接受": bool(a.yes)}, ensure_ascii=False))
     if "reservoir" in packages and a.area == "两湖":
         r.log("[提示] 选了水库包：水库事实卡也按 --area 绑定对象；多水库/梯级电站报告请传 --area <对象名>"
               "（如 --area 七星水库），否则各水库的总库容、正常蓄水位等会被池进同一张卡。")
@@ -332,9 +399,11 @@ def main():
     cfg.update({
         "docx": str(docx), "out": str(out), "golden": golden,
         "artifacts_allow": allow_list, "artifacts_allow_source": allow_source, "deep_baseline": deep_baseline,
-        "packages": packages, "mode": a.mode, "polish": polish, "fact_area": a.area,
+        "packages": packages, "mode": mode, "polish": polish, "fact_area": a.area,
         "strong_articles": strong, "legacy_findings": a.legacy_findings,
-        "yes": bool(a.yes), "started_at": started,
+        "yes": bool(a.yes), "confirmed": True,
+        "confirmed_source": ("yes" if a.yes else ("interactive" if _interactive else "prior")),
+        "started_at": started,
         "open": open_on, "open_writeback": open_wb, "open_tier": open_tier,
     })
     cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")

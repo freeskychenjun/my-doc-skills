@@ -20,6 +20,23 @@ description: 对水利工程设计报告（.docx）做深度校审：统一抽�
 2. `tests/golden/` 是只读回归基线；不要为运行结果改它。
 3. 山西山许只有冻结产物、无源 docx：只跑 `python tests/shanxu_product_regression.py`，不能冒充全链路测试。
 
+## 启动前必做：先向用户确认选项（硬性）
+
+**运行 `run.py` 之前，必须先把下面这些选择列给用户、等用户确认；用户答复前不得执行，也不得直接加 `--yes` 跳过询问。** 有默认值也要问（默认值只是推荐，不是可以替用户拍板的理由）：
+
+| 项 | 选项 | 默认/推荐 |
+|---|---|---|
+| ① 校审深度 | `--mode fast` 常规（按旧证据切片）/ `--mode deep` 整章深度（按二/三级标题切整章出任务书） | 推荐 `fast`（时间短）或 `deep`（更细） |
+| ② 逐段润色 | `--polish yes/no`（两遍改写+仲裁+查证，工作量大） | 默认 `yes` |
+| ③ 强制性条文逐条对照 | `--strong-articles yes/no`（只生成 11 条对照任务书，不自动判合规） | 默认 `no` |
+| ④ 检查包 | `--packages core,hydro,reservoir`（按报告内容推荐 hydro / reservoir，换了报告先确认） | 脚本会先推荐，推荐值给用户确认 |
+| ⑤ 开放审查及档位 | `--open yes/no`；选是再选 `--open-tier`：`fast` 速审约 1 小时 / `full` 完整约 8 小时 / `deep` 深度约 12 小时 | 默认开 + 速审 |
+
+**不问的两项**（默认/自定，不列入确认清单）：开放审查写回 Word 批注默认开（`--open-writeback no` 可关）；事实卡对象名 `--area` 由 agent 按报告内容自行指定（默认「两湖」只适用安徽样例，如 `--area 瓦埠湖` / `--area 七星水库`）。
+
+拿到用户答复后，带**显式参数**（可加 `--yes` 表示用户已确认）执行；用户明确说“都用默认 / 你定”才可以只带 `--yes` 执行。
+**脚本护栏**：非交互终端（agent 在 shell 里跑）、未传 `--yes`、且该运行目录此前未经确认（`run_config.json` 里没有 `confirmed=true`）时，`run.py` 不会静默按默认值开跑：它会打印上面这份待确认清单（含默认值）并以**退出码 2** 退出，等确认后重跑。已确认过的运行目录重跑（如收尾 `--semantic-collect`）可省略 `--yes`；强制重新确认就删 `run_config.json` 或换新运行目录。
+
 ## 一条命令
 
 ```powershell
@@ -37,16 +54,23 @@ python -X utf8 scripts/run.py "<安徽源docx>" --out _run/anhui-deep-rework --y
   --golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json `
   --mode deep --strong-articles yes
 
-# 新报告：默认交互确认四项（第 1 项逐段润色默认是、第 2 项强条询问默认否、第 4 项开放审查默认开并选档）；--yes 接受默认（开逐段润色、不强条、自动推荐包、开开放审查并默认写回；未指定 --open-tier 时用速审档）
-python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --yes
+# 新报告：先按上面「启动前必做」向用户确认 5 项，再带显式参数（+ --yes 表示用户已确认）执行；
+# 交互终端里脚本会逐项询问（第 0 项深度、第 1 项润色、第 2 项强条、第 3 项检查包、第 4 项开放审查及档位）；
+# 写回批注默认开、--area 由 agent 按报告指定，这两项不询问；
+# 非交互且无 --yes 会打印待确认清单并 exit 2。以下写法仅示意“用户已确认”后的执行：
+python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode fast --polish yes --strong-articles no --packages core,hydro --open yes --open-tier fast --yes
 ```
 
-- 退出码 0 = 门禁 PASS（有 N/A 时其余 PASS）；1 = 某步失败或门禁 FAIL。日志 `<out>/run.log`；配置/退出码 `<out>/run_config.json`；机读门禁 `<out>/gate/gate_report.json`。**门禁 FAIL 不得交付**；`--skip-gate`/`--no-writeback` 仅调试。
+- 退出码 0 = 门禁 PASS（有 N/A 时其余 PASS）；1 = 某步失败或门禁 FAIL；2 = 启动选项未经确认（非交互未传 `--yes`，脚本已打印待确认清单，未执行流水线）。日志 `<out>/run.log`；配置/退出码 `<out>/run_config.json`；机读门禁 `<out>/gate/gate_report.json`。**门禁 FAIL 不得交付**；`--skip-gate`/`--no-writeback` 仅调试。
 - 主要开关：`--polish auto/no/yes`（默认 auto，即开；`--polish no` 才关闭润色阶段）、`--strong-articles auto/no/yes`（默认 no；交互时询问；只生成任务书）、`--packages core,hydro,reservoir`、`--open auto/no/yes`（默认 auto，即开）、`--open-writeback auto/no/yes`（默认 auto，即开）、`--open-tier auto/fast/full/standard/deep`（默认 auto：交互时选档，非交互回退速审档）、`--mode fast/deep`、`--golden <dir>`、`--legacy-findings <json>`、`--allow <csv>`、`--deep-baseline <json>`、`--semantic-collect`。全部见 `python scripts/run.py --help`。
 
 ### 启动确认（方案 §4）
 
-① 逐段润色？默认是（交互可回 n 关闭）；② 强制性条文逐条对照？交互时询问，默认否（只加任务书，不自动判）；③ 检查包？默认 core，依标题/内容推荐 hydro、reservoir；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审），再问“过了复核的发现是否写入 Word 批注”（默认是）。选择写入 `run_config.json`。可识别的包是 `core/hydro/reservoir`，其他包会报错。非交互 / `--yes`：逐段润色开、强条否、自动推荐包、开放审查开并写回（未指定 `--open-tier` 用速审档）。
+**agent 侧硬性前置**：运行 `run.py` 前必须按上文「启动前必做」把选项交给用户确认，再带显式参数（+ `--yes`）执行；不得因为选项都有默认值就静默跳过确认。
+
+脚本的交互确认（仅 TTY 交互终端且未传 `--yes` 时触发）：0. 是否用整章深度档（`--mode deep`）？默认按当前值；① 逐段润色？默认是（可回 n 关闭）；② 强制性条文逐条对照？必问，默认否（只加任务书，不自动判）；③ 检查包？先自动推荐，回车接受或手输修改；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审）。开放写回默认开、`--area` 由 agent 按报告指定，这两项不问；`--open-writeback no` 可关写回。选择与 `confirmed` 标记写入 `run_config.json`。可识别的包是 `core/hydro/reservoir`，其他包会报错。
+
+**非交互护栏**：非 TTY、未传 `--yes` 且该运行目录没有 `confirmed=true` 的 `run_config.json` 时，`run.py` 不按默认值开跑：打印待确认清单（含每项默认值）并**退出码 2**，不执行流水线。带 `--yes`（表示已获用户确认）或该查看已有 `confirmed=true` 的运行目录时才继续；`--yes` 下的取值：校审深度按 `--mode`（默认 fast）、逐段润色开、强条否、自动推荐包、开放审查开并写回（未指定 `--open-tier` 用速审档）。
 
 ## 流水线与产物
 ## 语义阶段怎么跑（S4 → S5 → S6 → 回收）
