@@ -41,8 +41,8 @@ python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两�
 python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode fast --polish yes --strong-articles no --packages core,hydro --open yes --open-tier fast --yes
 ```
 
-- 退出码 **0 = 全部门禁 PASS（或显式 N/A 后无可失败项）**；1 = 某步失败/门禁 FAIL；2 = 启动选项未经确认（非交互未传 `--yes`，脚本只打印待确认清单，未执行流水线）。`--skip-gate`/`--no-writeback` 只用于调试，不能作为交付依据。
-- 日志 `<out>/run.log`、配置 `<out>/run_config.json`（含 `exit_code`）、门禁 `<out>/gate/gate_report.json`。**门禁 FAIL 不得交付**。`--skip-gate` 成功也返回 0，这是调试口子。
+- 退出码 **0 = 全部门禁 PASS（或显式 N/A 后无可失败项）**；1 = 某步失败/门禁 FAIL；2 = 启动选项未经确认（非交互未传 `--yes`，或显式参数与已确认配置不同：脚本只打印待确认清单/差异并退出，不执行流水线）；3 = 拒绝复用运行目录（源稿换了、对象名或检查包变了、旧目录没有源稿摘要）。`--skip-gate`/`--no-writeback` 只用于调试，不能作为交付依据。**退出码 0 不等于“审完了”**，交付判定看报告首页与 `completion.json`（§29）。
+- 日志 `<out>/run.log`、配置 `<out>/run_config.json`（含 `exit_code`、源稿摘要、最终生效值，见 §28）、门禁 `<out>/gate/gate_report.json`、完成情况 `<out>/completion.json`（§29）。**门禁 FAIL 不得交付**。`--skip-gate` 成功也返回 0，这是调试口子。
 - `--golden tests/golden/anhui` 自动登记已评审的产物豁免（`fulltext.md,numbers.json,det_citations.json,groupA1,groupA2,groupC,groupD`）并取默认深度快照；不要把 golden 传给全新的正式报告。
 
 ### 2.1 CLI 参数
@@ -65,8 +65,12 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode 
 | `--open {auto,no,yes}` | auto（开） | 开放审查层（S8，§12–§14、§20）。2026-12-22 起**默认开启**；`auto` 交互问时默认是，选是后再选档；非交互或 `--yes` 也取是；`--open no` 关闭 |
 | `--open-writeback {auto,no,yes}` | auto（开） | 开放审查过了复核的发现是否写入 Word 批注（`source=open`，`evi=E4`，只批注）。2026-12-22 起默认写；`--open-writeback no` 只进报告，`--open no` 时不写 |
 | `--open-tier {auto,fast,full,standard,deep}` | auto | 开放审查档位：`auto` 交互时选档（1 速审 / 2 完整 / 3 深度，回车速审），非交互或 `--yes` 未指定时回退 `fast`；`fast` 速审档（约 1 小时）、`full`/`standard` 完整档（约 8 小时）、`deep` 深度档（约 12 小时） |
-| `--no-writeback` | false | 调试：不生成 Word |
-| `--skip-gate` | false | 调试：不执行门禁 |
+| `--semantic-min-confidence <x>` | 0.70（不给时沿用已确认值） | 语义回收置信度阈值；低于它的候选只进 `supplements.json` |
+| `--adopt-source` | false | 只用于升级前建的旧运行目录（配置里没有源稿摘要）：先向用户核实当前文件就是原稿，再用它登记后续跑；`run_config.pre-v2.json` 留底旧配置 |
+| `--no-writeback` | false | 调试：不生成 Word（只对本次生效，不沿用） |
+| `--skip-gate` | false | 调试：不执行门禁（只对本次生效，不沿用） |
+
+命令行没给的字段沿用该运行目录已确认的生效值（五项确认、`--area`、开放写回、回归输入、回收阈值）；`--semantic-collect`、`--skip-gate`、`--no-writeback` 只对本次生效。详见 §2.2 与 §28。
 
 ### 2.2 启动确认（方案 §4）
 
@@ -75,6 +79,18 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode 
 脚本在 TTY 交互启动时逐项询问并写入 `run_config.json`/`run.log`：0. 是否用整章深度档（`--mode deep`，默认按当前值）；① 逐段润色？默认是（2026-12-23 起；交互可回 n 关闭）；② 强制性条文逐条对照？必问，默认否（只加任务书，不自动判）；③ 检查包？默认 `core` + 按内容推荐 `hydro`/`reservoir`；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审）。过了复核的发现默认写入 Word 批注（不询问；`--open-writeback no` 可关）；`--area` 也不询问，由 agent 按报告内容自行指定（默认“两湖”仅适用安徽样例）。`--yes` 接受显式参数/默认（逐段润色开、强条否；没有交互选档，未指定 `--open-tier` 时用速审档）。
 
 **非交互护栏（2026-12-23 补）**：非 TTY、未传 `--yes`、且该运行目录没有 `confirmed=true` 的 `run_config.json` 时，`run.py` 不再静默按默认值开跑：打印待确认清单（含每项默认值/推荐值）并以退出码 2 退出，不执行流水线。确认后带显式参数 + `--yes` 重跑；已确认过的运行目录（`run_config.json` 已记录 `confirmed=true`）重跑时可省略 `--yes`。
+
+**续跑沿用已确认配置（2026-12-24，§28）**：同一份报告从启动到回收用同一个运行目录，命令行没给的字段继承上一轮生效值，不再按本次默认值重算。`run_config.json` 升到 `config_version=2`，记录源稿规范路径、sha256 内容摘要、配置版本、最终生效值、运行状态与配置变化 `history`。
+
+| 情形 | 结果 |
+|---|---|
+| 原稿、原目录，只带收尾参数（如 `--semantic-collect`） | 沿用首轮配置（深度档、关闭项、`--area` 都保持） |
+| 显式参数与已确认配置不同（如首轮 deep，续跑传 `--mode fast`） | 先列差异，退出码 2；确认后带 `--yes` 才执行并记入 `history` |
+| `--area` 或检查包与首轮不同 | 退出码 3，换新运行目录 |
+| 源稿内容与首轮不同（同路径换稿、同名异稿） | 退出码 3，旧目录原封不动（`--yes` 也不能越过） |
+| 升级前旧目录（无源稿摘要） | 退出码 3；核实当前文件就是原稿后加 `--adopt-source` 登记后续跑 |
+
+参数、检查包、输入和确认全部通过后才建目录、清旧门禁/终检报告；被拒绝或待确认时运行目录一个字节都不动。
 
 `--polish yes` 现在会真正执行本目录的 `polish_stage`（§4.6），不是只登记开关。若要让模型做语义级两遍改写，把对应片段/仲裁/查证结果放到 `<out>/polish/` 的约定位置后重跑 `run.py`；脚本本身不调用任何 LLM。
 
@@ -86,6 +102,7 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode 
 | `extract/number_units.json`、`number_units_summary.json` | 正文+表格数值单位层，按类别归一；只做证据，不自行判错 |
 | `extract/det_*.json`、`extract/_slices/group*.json` | 迁入的旧确定性检查/切片（旧口径不动） |
 | `facts/facts.json`（根目录 `facts.json` 同内容） | 23 张事实卡（选了水库包再并入水库特征参数 12 + 水库水文成果 4）；状态/层/值/置信/提及定位见 §4.1 |
+| `facts/fact_attribution.json`、`facts/fact_conflicts.json` | 水库包事实归属（§30）：逐取值的对象、归属依据、工况，`--area` 命中情况与提示，待核实清单（不参与冲突判定与数字修订，但不静默丢弃）；冲突键与取值簇 |
 | `calc/calc_checks.json`（根目录 `calc_checks.json` 同内容） | 计算复核数组：`pass/fail/skip`、`inputs/formula/expression/stated/expected/unit/tolerance/deviation` |
 | `calc/pending_propositions.json` | 待复核计算命题：计算复核因句内缺输入而跳过的关系、本句已有的量、缺的输入、全文候选线索（见 §11.3） |
 | `calc_propositions.json` | 回收后的计算命题：流水线先把 `tasks/out/S4-calc*.json` 里的命题收进来，交给 `formula_lib` 复算，结果进 `calc_checks.json`；人工补写放 `tasks/out/calc_propositions-*.json` |
@@ -98,17 +115,19 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode 
 | `<报告名>-校审修订.docx` | 最终 Word：接受修订=新文本，拒绝修订=严格还原源文本；所有问题均有批注。**批注三行**（`scripts/writeback/comment_format.py`）：`【等级】要点`（≤22字，加粗）+ 问题描述（S7 提要 `detail`，≤150字）+ `建议：动作`（≤50字），不写“详情见校审报告”。S7 批注提要（`scripts/writeback/comment_briefs.py` + `templates/prompts/s7_comment_brief.md`）优先：`--prepare` 出任务书、`--collect` 校验进 `writeback/comment_briefs.json`；缺失时确定性压缩兜底（仍为两行）。不复述引文、不列位置/证据等级/复核过程，不暴露内部编号、检查包或段落号。乐平实测（两行时代）：平均 506.7 字 → **39.7 字**（-92%），最长 49 字；2026-12-23 用户反馈“问题描述过于简单”后扩为三行，见 §26 |
 | `writeback/verify_report.json` | 独立重开成品的检查（接受/拒绝视图、批注数含源文档原有批注、数字清单、表格内容与书签/公式/域计数等） |
 | `gate/gate_report.json` | 机器可读门禁（passed/checks/failures/summary） |
-| `校审报告.html`、`校审报告.md` | 同一 `issues.json` 驱动的仪表板与 Markdown 报告 |
+| `completion.json` | “审完了吗”完成情况（§29）：门禁、13 个阶段的交卷与回收状态、证据限制、三种判定之一；报告首页、收尾输出、`completion.py` 共用 |
+| `校审报告.html`、`校审报告.md` | 同一 `issues.json` 驱动的仪表板与 Markdown 报告；首页第一屏是“零、审完了吗” |
 | `tasks/index.json`、`tasks/S*.md`、`tasks/out/README.md` | S4/S5/S6 任务书与模型输出约定；fast 默认 9 份；deep 本次 32 份（27 S4-deep + facts/calc/strong + S5 + S6） |
 | `tasks/chapters/CHxx.json`、`index.json` | 仅 deep：章节块、范围、校验摘要（本次 27 块） |
 | `open/summary.json`、`open/findings.json`、`open/trace.jsonl` | 开放审查（S8，默认开，`--open no` 关闭）：调查线统计、发现（后果 × 把握定级，三态复核）、每次工具调用的轨迹 |
-| `run.log`、`run_config.json` | 日志、启动确认/最终 exit_code |
+| `run.log`、`run_config.json` | 日志、启动确认/最终生效值/源稿摘要/配置变化历史/运行状态与 exit_code（§28） |
 
 ## 4. 核心口径
 
 ### 4.1 事实卡（23 张；文内一致性证据，不是设计依据）
 
 - 字段在 `packages/hydro/fact_fields.json`，由 `scripts/facts/facts.py` 按带单位正则+表格规则回扫正文/表格，统一目标单位（`scripts/evidence/numeric_units.py` 的系数，如 km²↔万亩）后聚类。
+- **水库包 16 张卡先判归属、再比数值（2026-12-24，§30）**：`object_bind` 字段逐个取值判属于哪座水库——同一分句点名 → 同句前文只点了一个对象 → 同段前文只点了一个对象 → 章节路径只作补充；表格按表头列或行名归属。判断不了的转**待核实**（`facts/fact_attribution.json`、报告事实卡一节、`run.log` 列出；保留原文、不参与冲突判定与数字修订）。`--area` 没命中时单对象/占绝对多数才按它归属并提示，分不出主次则全部转待核实、不池进同一张卡。模型候选（`--candidates`）同样过归属。
 - 五类：
   - 规模参数：治理面积、易涝面积、耕地面积、人口、省境流域面积；
   - 投资：工程总投资；
@@ -268,18 +287,22 @@ requirements.txt          python-docx==1.2.0
 scripts/run.py            一键编排：确认→抽取→证据→facts/calc→issues→semantic回收→polish→写回→门禁→报告
 scripts/extract/          抽取（paragraphs/tables，排除文本框）
 scripts/evidence/         旧确定性检查/切片、numeric_units
-scripts/facts/            facts.py（23 卡、两遍模型候选回扫去重）
+scripts/facts/            facts.py（23 卡、两遍模型候选回扫去重；水库包逐值事实归属，§30）
 scripts/calc/             calc_review.py、formula_lib.py、formula_eval.py
 scripts/issues/           build_issues、numeric_guard、semantic_collect、split_chapters、build_taskbooks 等
 scripts/polish/           迁入并改路径的润色阶段（polish_stage.py + prep/finalize/merge 等）
 scripts/writeback/        build_rewrites/apply_track_changes/attach_comments/verify_revisions/scan_protect
-scripts/report/           build_report（HTML/MD）
+scripts/report/           build_report（HTML/MD）、completion.py（审完了吗，§29）
 scripts/quality_gate.py   10 项门禁（deep 时再+deep_chapters）
+scripts/squad.py          四槽统一派单板
 scripts/maintain_legacy.py, prepare_legacy.py, page_map.py   迁移/维护辅助
-packages/core, packages/hydro   package.json、fact_fields.json（23 字段）、formulas.json（15 规则）
+packages/core, packages/hydro, packages/reservoir   package.json、fact_fields.json（hydro 23 字段 + reservoir 16 卡）、formulas.json（15 规则）
 references/               旧检查要求/42 条/错字词典/引用索引/排涝模数区间等（6 文件）
 templates/                6 个提示模板 + proposal_schema.json
-tests/                    regression_check.py、shanxu_product_regression.py、test_rework.py、test_fixes.py（合成数据）、
+tests/                    默认单测（只读仓库小样本与临时目录，不读历史运行目录）：test_rework.py、test_fixes.py、
+                          test_attribution.py、test_completion.py、test_startup_confirm.py、test_suite_isolation.py 等；
+                          integration_real.py（真实源稿集成套件，显式运行）、regression_check.py、
+                          shanxu_product_regression.py、synth_report.py（合成小报告）、
                           fixtures/semantic_probe_inputs、golden/anhui（含 deep_snapshot.json、golden_meta.json）、
                           golden/shanxu（只产物）、selftest_*_output.txt、SELF_TEST.md
 _run/                     验收运行目录与证据（anhui-rework、qixing-rework、anhui-deep-rework、anhui-semantic-smoke 等）
@@ -288,7 +311,7 @@ _run/                     验收运行目录与证据（anhui-rework、qixing-re
 
 ### 维护/回滚
 
-- 版本管理：项目是 git 仓库（2026-12-21 初始化，分支 `main`）。`.gitattributes` 的 `* -text` 关闭换行符转换（本机全局 `core.autocrlf=true`），`tests/golden` 与 `tests/fixtures` 按字节保存。提交前跑 `python -X utf8 -m unittest discover -s tests -p "test_*.py"`。`_run/` 与 `测试报告/` 不入库；`tests/test_rework.py` 依赖本地已有的 `_run/anhui-rework`、`_run/qixing-rework`，需按 README 重跑流水线再生。
+- 版本管理：项目是 git 仓库（2026-12-21 初始化，分支 `main`；2026-12-24 优化分支 `opt/plan-20261224`）。`.gitattributes` 的 `* -text` 关闭换行符转换（本机全局 `core.autocrlf=true`），`tests/golden` 与 `tests/fixtures` 按字节保存。提交前跑 `python -X utf8 -m unittest discover -s tests -p "test_*.py"`（默认单测不依赖 `_run/`，全新检出也能跑）。`_run/` 与 `测试报告/` 不入库；依赖真实源稿的断言在 `tests/integration_real.py`，显式传源稿路径运行（§27）。
 - 原 docx 只读；修订稿写为新 `<名>-校审修订.docx`。重跑 `run.py` 可用同 `--out`（会重算问题单/回收/润色/写回），但建议像本次验收一样用新目录或先确认再清空。
 - `tests/golden/` 不是普通输出；`--write-deep-baseline` 是显式维护动作，只在评审 diff 后且记 `golden_meta.json` 原因。不要为了过门放宽三检验、伪造统计、改 allow。
 - 门禁失败先修根因；数字自动修订不通过三检验就保留为 comment；`verify_report` 失败不得交付 Word。不要删除 `tests/golden`、`references` 或本 skill 内规则。
@@ -396,7 +419,7 @@ _run/                     验收运行目录与证据（anhui-rework、qixing-re
 2. **集雨面积 0 命中**：规则只认字面“集雨面积”，报告写的是“坝址控制流域面积219km2”“坝址以上流域面积285.6km2”“坝址以上控制流域面积350km2”。
 
 落实：
-- 水库包 16 张卡全部加 `object_bind: true`。`facts.py` 按段落/章节主语把取值归属到 `--area` 指定的对象：段落里先点名 `{area}` 就归它、先点名别的 `X水库/X水电站` 就不是；段落没点名时看 section 路径（如“水库调度规程 / 七星水库 / 防洪调度”）。`--area` 不在正文里出现时不过滤——xishan 等单水库报告没传 `--area`（默认“两湖”）的旧行为不变。`run.py` 选水库包且 `--area` 仍为默认“两湖”时打印提示。
+- 水库包 16 张卡全部加 `object_bind: true`。`facts.py` 按段落/章节主语把取值归属到 `--area` 指定的对象：段落里先点名 `{area}` 就归它、先点名别的 `X水库/X水电站` 就不是；段落没点名时看 section 路径（如“水库调度规程 / 七星水库 / 防洪调度”）。`--area` 不在正文里出现时不过滤——xishan 等单水库报告没传 `--area`（默认“两湖”）的旧行为不变。`run.py` 选水库包且 `--area` 仍为默认“两湖”时打印提示。**（2026-12-24 起改为逐个取值判归属，上段“段落先点名就整段归它”与“`--area` 没出现就不过滤”已作废；现状见 §30。）**
 - 集雨面积别名/正则覆盖“集雨面积/集水面积/控制流域面积/控制集水面积/坝址（以上）流域面积”，**不匹配**孤立的“流域面积”（十五都港流域面积 376km2 是流域尺度）与“省境流域面积”；设计/校核洪水位允许“（P=1%）/（P=0.2%）”括号写法。
 - 实测（`_run/qixing-test`，`--area 七星水库`）：水库特征参数 6/12 张有值（集雨面积 219×1、总库容 9993×1、正常蓄水位 339.50×3 一致、死水位 310×1、设计洪水位 339.8×1、校核洪水位 340.72×1），冲突 0 个；一期问题 5→2 条（只剩两条 legacy 编号问题），门禁 PASS。
 - 测试：`tests/test_postreview.py` 新增 `ReservoirObjectScopeTests` 4 项（多水库不混池且 section 归属、换 `--area` 跟随对象、`--area` 不在正文时保留旧不过滤行为、集雨面积别名）；全量单测 96 项通过。
@@ -852,3 +875,80 @@ python -X utf8 scripts/squad.py --run <out> wait --timeout 600             # 无
 - 效果例：`【重要】大溪渡误归进贤县，实属余干县` / `信江「在进贤县大溪渡附近分为东西两支」，但大溪渡（大溪乡）隶属上饶市余干县；文中水面线复核写余干县信瑞联圩河段（大溪渡以下），瑞洪站也记为余干县瑞洪镇。` / `建议：改为「在余干县大溪渡附近」，并复核全章大溪渡、瑞洪的行政区属表述`。
 - 单测 **161 项 OK**（更新 `ConciseCommentsTests.test_s7_brief_takes_priority_and_is_validated`、`CommentBriefsTests.test_prepare_then_collect_and_attach_uses_briefs` 的三行断言，未增测试数）。
 - 仍按设计只在 HTML 的：低置信补充建议 9 条、`open_supplements` 36 段（同 §25）。
+
+## 27. 测试拆分：默认单测脱离历史目录（2026-12-24，优化方案 §2.1）
+
+**问题**。`tests/test_rework.py` 原先直接读 `_run/anhui-rework`、`_run/qixing-rework` 两个历史运行目录：全新检出、没有 `_run` 的机器上默认单测 162 项报 5 个错误（全是文件缺失，其中一处发生在类初始化阶段），分不清是环境缺件还是逻辑回退。
+
+**改法**。默认单测只依赖仓库内小样本（`tests/fixtures`）与临时目录 `_run/_selftest/`（自建、可随时删）。必须用真实源稿的断言移到显式运行的集成套件 `tests/integration_real.py`，断言逐条原样迁入（数字三检验四条候选、长章切分安徽 1650 段规模、候选逐字回扫、润色写回、七星门禁）。默认套件里的替代覆盖：合成可判定的数字候选（允许 revise / 原值残留降级 / 复算值无佐证判不了唯一 / 事实多数派无区间来源降级 / 强改被门禁拦）、按 400 段与 120KB 两种上限切章、合成两段文档的回扫与去重。没有用空文件、统一跳过或改写金标准消除错误。新增守卫 `tests/test_suite_isolation.py`：默认套件里出现 `_run/<非 _selftest>` 路径或 import 集成套件即失败。
+
+```powershell
+python -X utf8 -m unittest discover -s tests -p "test_*.py"     # 默认单测：任何机器都能跑
+python -X utf8 tests/integration_real.py --list                 # 只列真实源稿集成用例
+python -X utf8 tests/integration_real.py --anhui-docx "<安徽源docx>" --qixing-docx "<七星源docx>" [--require-all]
+python -X utf8 tests/shanxu_product_regression.py               # 山许：只有冻结产物，仅产物级（原样保留）
+```
+
+- 集成套件源稿路径也可用环境变量 `DRDR_ANHUI_DOCX` / `DRDR_QIXING_DOCX`；每次在独立目录 `_run/_integration/<样例>` 重跑流水线后只断言本轮结果，不读写任何历史运行目录。缺件时逐条报“未验证”（不算通过也不算跳过），默认退出码 0，`--require-all` 返回 2；任一用例失败返回 1。
+- 本轮结果：全新目录（不含 `_run`）连续两次默认单测 169 项 OK；集成套件 9 条 = 通过 7 + 失败 1 + 错误 1。**集成套件抓到的既有问题（不是拆分引入）**：安徽全新重跑时门禁 `artifacts` 有 7 个比对文件与冻结金标准不一致（`tables.json`、`captions.json`、`citations.json`、`det_table.json`、`det_numbers.json`、`det_suspects.json`、`_slices/groupB.json`），原因已核实到字符级——12-23 提交 `377aeea` 有意把 Word 上标格式转为 Unicode 上标字符（`²`/`³`），把两侧上标还原成 ASCII 后完全相等；之后没在全新目录重跑过安徽，旧目录的门禁报告是改动前的。**没有刷新金标准也没有自行登记豁免**：需维护者评审后二选一（重冻结这 7 个产物，或登记为预期变更）；在此之前安徽全新目录重跑会因 `artifacts` 一项 FAIL 而退出码 1，不能宣称“安徽门禁 7/7 PASS”。
+- 山许产物级回归原样保留（退出 0，PASS）。
+
+## 28. 续跑沿用已确认配置（2026-12-24，优化方案 §2.2）
+
+**问题**。`run.py` 原先只看运行目录里有没有 `confirmed=true`，随后按本次参数和默认值重算配置：首轮选了整章深审、关了润色和开放审查，收尾只传 `--semantic-collect` 会悄悄变回常规档、把两项打开、对象名回到“两湖”；同一目录还能被同名新稿复用。旧门禁/终检报告还在参数与输入校验之前就被删掉。
+
+**改法**（`scripts/run.py`）。“命令行未指定”与“显式选默认值”分开（`--mode`/`--area`/`--semantic-min-confidence` 不给时是 `None`）；`run_config.json` 升到 `config_version=2`，记源稿规范路径、sha256 内容摘要、配置版本、最终生效值、`status`（running/finished）、`last_run` 与 `history`，写入先写临时文件再原子替换。
+
+1. 同源同配置续跑：没给的字段继承旧值（五项确认、`--area`、开放写回、`--golden/--legacy-findings/--allow/--deep-baseline`、`--semantic-min-confidence`）。显式参数与已确认配置不同 → 先列差异，退出码 2；带 `--yes` 或交互确认才执行并记入 `history`。`--skip-gate`、`--no-writeback`、`--semantic-collect` 只对本次生效，不沿用。
+2. `--area` 或检查包与首轮不同、源稿内容与首轮不同（同路径换稿、同名异稿）、旧目录没有源稿摘要 → 退出码 3 拒绝复用，`--yes` 不能越过。升级前建的旧目录可用 `--adopt-source` 登记后续跑（须先向用户核实当前文件就是原稿；旧配置留底 `run_config.pre-v2.json`）。
+3. 参数、检查包、输入和确认全部通过后才建目录、清旧门禁/终检报告；被拒绝或待确认时运行目录一个字节都不动。新一轮开始先记 `status=running`、清沿用的 `exit_code`，结束时原子更新。
+
+**回归用例**：`tests/test_startup_confirm.py` 23 项（原 5 + 新 18；新增 `tests/synth_report.py` 合成小报告做端到端）。方案 §2.2 用例表逐行覆盖：只带 `--semantic-collect` 续跑字段逐项不变且不新开 S8 / 不出现“两湖”；首轮 deep 续跑传 fast 返回 2 且旧报告不变、`--yes` 后记入 `history`；同路径换稿含 `--yes` 返回 3 且旧 issues、门禁、Word 内容摘要不变；无效检查包或不存在的回归目录报错返回 2 且原门禁/终检仍在；全新目录非交互未确认返回 2 且不建目录。另验证调试开关不沿用、原子状态更新、`--adopt-source`、被拒启动不执行任何流水线步骤。
+
+**真实源稿验证**（临时目录，不碰历史运行目录）：七星首轮 deep + 润色关 + 强条开 + `core,hydro,reservoir` + 开放关 + `--area 七星水库`，只带 `--semantic-collect` 续跑后 14 个字段全部一致、无 `open/`、无“两湖”、事实冲突 0；改 `--mode fast` 返回 2 旧报告未动，换 `--area` 返回 3。安徽首轮与只带回收参数的续跑字段全部一致；历史目录副本（升级前旧配置）默认返回 3、`--adopt-source` 后退出 0，`run_config.pre-v2.json` 逐字节相同。
+
+**顺带发现（未改，属既有口径）**：门禁 `taskbooks` 要求任务书 ≥5 份；只选 `core`（不带 hydro）、不润色的小文档本来只有 3 份，会 FAIL。
+
+## 29. 报告首页回答“审完了吗”（2026-12-24，优化方案 §3.1）
+
+**问题**。退出码 0 或门禁 PASS 只说明产物检查通过，回答不了“用户委托的审查还剩哪些工作”：语义任务书是只生成了没执行、S5/S6 交没交、开放审查有没有块没读完，原先要翻好几个文件。
+
+**改法**。新增 `scripts/report/completion.py`，`collect()` 只读运行目录算一份完成情况；校审报告（`build_report.py`，HTML 与 Markdown 首页第一屏“零、审完了吗”）、`assemble_report.py` 和 `run.py` 收尾输出共用它，机读落 `completion.json`。
+
+- **质量门禁**：FAIL、被跳过或没跑 → 阻止正式交付，列出失败项或待执行的检查；`--no-writeback` 的调试运行也不算可交付。
+- **委托范围完成度**：按 13 个阶段列出已交/应交、待交或失败的任务 ID、失败原因与续跑动作。任务清单取“任务书索引 + 派单板账本 + `tasks/out` 实际产出”的并集，产出须有效（在、是合法 JSON 对象、关键数组在；派单板带 key 覆盖要求的按它核）才算交卷，手工执行的任务书也计入，零候选的合法产出算“查了、没问题”。没有派单板时不默认全部完成；动态生成的 S5/S6 要上游交齐且派单板收口才算完成；产出交齐还要有比产出新的回收记录才算“已回收”。
+- **证据限制**：语义条目证据等级（E4 / 经 S6 给出处的 E2·E3）、未查证的低置信补充建议、速审档未经独立复核、N/A 的门禁项（保留 N/A，不算通过）、旧 42 条是重放而不是重审。
+- 判定只有三种：**可交付** / **阶段性结果** / **阻止正式交付**。随时可查 `python -X utf8 scripts/report/completion.py --run <out>`（退出码 0 可交付 / 2 阶段性 / 1 阻止交付）。
+
+**回归用例**：`tests/test_completion.py` 26 项，覆盖未生成任务、仅生成任务书、有效的零发现产出、已完成未回收与新产出后需重收、部分失败列 ID 与原因、全量完成列实际范围与 N/A、动态 S5/S6 等上游、无派单板时手工产出计入与坏 JSON 不算交卷、门禁 FAIL/跳过阻止交付、HTML/Markdown/收尾输出同一结果（`RenderConsistencyTests` 5 项）。
+
+**真实运行对照**（在历史运行目录的副本上跑）：进贤 `jinxian-20261223-v2` → 阶段性结果（S4 16/16、S5 8/8、S6 5/5、已回收，但开放审查 4 块里 1 块没读完）；安徽 `anhui-rework` → 阶段性结果（只生成了任务书，整章审查 0/5）；安徽 `anhui-deep-rework` → 阶段性结果（0/27，强条任务书 1 份未交）。三者与人工查看产物的结论一致。
+
+## 30. 事实归属：先判断取值属于谁，再比较数值（2026-12-24，优化方案 §3.2）
+
+**问题**。`scripts/facts/facts.py` 原先按整段判断对象归属：段里先点名 `--area` 就整段归它；`--area` 没在正文出现就不过滤。一段话写几座水库时整段归了先点名的那座；“其中枫林水库…”这类句中写法认不出；`--area` 拼错或只出现在表头时放宽过滤，多水库报告的值全部池进同一张卡。真实数据上：骆驼湾水闸报告（`_run/luotuowan-retest-cc-20261222`）的 2 条“事实冲突”（集雨面积 10 种取值、总库容 4 种取值）全是上游 4 座水库（枫林、坪村、河江、锅底潭）和 6 个水文站的集水面积/库容，没有一条是骆驼湾自己的。
+
+**改法**（只动水库包 `object_bind` 字段；不带水库包的规格不建归属器，安徽金标准快照不受影响；`packages/reservoir/fact_fields.json` 新增 `object_table_scan` 开关）。
+
+- **逐个取值判归属**：分句点名（与取值同一分句里最近的对象）→ 同句点名（前面的分句只点了一个对象才沿用）→ 段落点名（同段前面的句子只点了一个对象才沿用）→ 章节路径（只作补充）。对象名在句中也认，名字前粘着的虚词/时间词会去掉（“其中枫林水库”→枫林），粘着“新/老/上/下”的不剥（“新七星水库”是另一座）；以“的/为”结尾的动词短语不当对象；紧挨着水文站/雨量站、或所在句主语是站而指标是集水面积的，算站点的。不带“水库/电站”后缀的对象名（水闸、枢纽）字面出现也算对象证据。
+- **表格**：表头是对象名的按列归属（本对象列计入、别家列排除）；表头只是“数值”而行名点了对象的按行名归属；行名是指标、表头却是工况/阶段的工程特性表（“除险加固设计 | 本次改造后”）转待核实，不自动比对；表头与行名点名的对象不一致（证据矛盾）转待核实；站网一览、调洪成果这类表不碰。
+- **判断不了的转待核实**：同一分句并列多个对象、同句前面点了多个对象而这一分句没点名、`--area` 没命中而报告里有多个对象。保留原文（位置、字段、取值、限定语、原因），不进事实卡比对、不参与数字修订、也不静默丢弃：写 `facts/fact_attribution.json`，`facts.md` 与校审报告事实卡一节列出，事实卡标 `pending_count`。
+- **`--area` 没命中**：报告里只有一个对象、或一个对象占绝对多数（溪山 77 处提到溪山水库、2 处提到庆丰水库）时按它归属并提示；有多个对象又分不出主次时全部转待核实、不池进同一张卡，并列出实际候选对象与受影响字段数；只错在后缀（“青龙水厍”）时主体名能对上就照常归属，但提示名字没有逐字出现。`run.py` 把这些提示写进 `run.log`。
+- **模型候选同样过归属**（`facts.py --candidates`）：别家对象的候选记 `other_object` 不采纳，判断不了的记 `object_unresolved` 并进待核实。每条取值记 `object`、`object_basis`、`condition`（取值前的限定语，如“下游十年一遇”）；冲突卡片每个取值簇列出限定语。
+
+**合成对照组**（`tests/test_attribution.py`，29 项；方案 §3.2 四组逐条对应）：甲库 100 m / 乙库 105 m 正文与表格交叉出现 → 跨库冲突为零；甲库同工况同基准两值 → 保留 `conflict_tie` 与两处定位、`majority_value=None`、不自动选多数值；表格并列两库表头明确按列归属，移除表头与上下文转待核实且 `pending_count=2` 不静默丢弃；拼错对象名不混合比较并列出候选与受影响字段，对象只在表头出现仍给出表头证据。另有句中对象名、水文站集水面积、“新X水库≠X水库”、章节路径只作补充、并列对象转待核实、待核实不进数字三检验、模型候选过归属、特性表列工况、证据矛盾、按行名归属、站网表不碰、主要对象判定、hydro 规格不受影响、命令行输出与报告/日志呈现。
+
+**真实报告新旧对照**（改动前 `899e58e` 的 `facts.py` 与现在，对 `_run/` 下 20 个有 `extract/doc.json` 的运行目录用同一 `--pkg`/`--area` 各跑一遍，只读历史目录）：
+
+| 运行目录 | 事实卡差异 | 说明 |
+|---|---|---|
+| 安徽 ×5、进贤 ×3、瓦埠湖 ×4、七星 ×2（纯 hydro，14 个） | 0 | 不带水库包不建归属器 |
+| 溪山 ×2（没传 `--area`） | 0 | 按主要对象溪山水库归属并提示（77 处 vs 庆丰 2 处） |
+| 胜利水库 | 0，冲突 2→2 | — |
+| 七星（`--area 七星水库`） | 1 张：集雨面积 仅一处→一致 | P0210 里七星自己的“控制流域面积219km2”原先被整段排除，现在计入；同句军潭 350、水文站 311 正确排除；冲突 0→0 |
+| 骆驼湾 ×2（`--area 骆驼湾`） | 2 张，**冲突 2→0** | 上游 4 座水库与 6 个水文站的值全部排除；待核实 0 |
+| 乐平枢纽 | 1 张，冲突 5→5 | P0064 一段同时提乐平枢纽和共产主义水库、取值所在句没点名，3 条灌溉面积转待核实；冲突键不变 |
+
+特性表里的取值按“列是工况、未比对”列为待核实：溪山 14 条、胜利 12 条（例如正文总库容 366 万 m³，特性表“本次改造后”一栏是 383）。
+
+**本轮结果**：默认单测 242 项 OK（约 73 秒，其中 `tests/test_attribution.py` 29 项、`tests/test_completion.py` 26 项、`tests/test_startup_confirm.py` 23 项）；真实报告对照待核实条目均为特性表工况列与并列对象句，没有把跨对象误报换成大批待核实。
