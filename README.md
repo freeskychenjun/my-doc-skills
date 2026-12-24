@@ -891,7 +891,8 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 ```
 
 - 集成套件源稿路径也可用环境变量 `DRDR_ANHUI_DOCX` / `DRDR_QIXING_DOCX`；每次在独立目录 `_run/_integration/<样例>` 重跑流水线后只断言本轮结果，不读写任何历史运行目录。缺件时逐条报“未验证”（不算通过也不算跳过），默认退出码 0，`--require-all` 返回 2；任一用例失败返回 1。
-- 本轮结果：全新目录（不含 `_run`）连续两次默认单测 169 项 OK；集成套件 9 条 = 通过 7 + 失败 1 + 错误 1。**集成套件抓到的既有问题（不是拆分引入）**：安徽全新重跑时门禁 `artifacts` 有 7 个比对文件与冻结金标准不一致（`tables.json`、`captions.json`、`citations.json`、`det_table.json`、`det_numbers.json`、`det_suspects.json`、`_slices/groupB.json`），原因已核实到字符级——12-23 提交 `377aeea` 有意把 Word 上标格式转为 Unicode 上标字符（`²`/`³`），把两侧上标还原成 ASCII 后完全相等；之后没在全新目录重跑过安徽，旧目录的门禁报告是改动前的。**没有刷新金标准也没有自行登记豁免**：需维护者评审后二选一（重冻结这 7 个产物，或登记为预期变更）；在此之前安徽全新目录重跑会因 `artifacts` 一项 FAIL 而退出码 1，不能宣称“安徽门禁 7/7 PASS”。
+- 本轮结果：全新目录（不含 `_run`）连续两次默认单测 169 项 OK；集成套件 9 条 = 通过 7 + 失败 1 + 错误 1。**集成套件抓到的既有问题（不是拆分引入）**：安徽全新重跑时门禁 `artifacts` 有 7 个比对文件与冻结金标准不一致（`tables.json`、`captions.json`、`citations.json`、`det_table.json`、`det_numbers.json`、`det_suspects.json`、`_slices/groupB.json`），原因已核实到字符级——12-23 提交 `377aeea` 有意把 Word 上标格式转为 Unicode 上标字符（`²`/`³`），把两侧上标还原成 ASCII 后完全相等；之后没在全新目录重跑过安徽，旧目录的门禁报告是改动前的。
+- **处置（2026-12-24，维护者评审后选择重冻结）**：逐字段比对确认 7 个文件合计 280 处字符串差异全部是上/下标字符换算（tables 185、captions 2、citations 19、det_table 6、det_numbers 39、det_suspects 10、groupB 19），结构、条目数、数字与判定均未变。用当前代码全新重跑安徽（`_run/_benchmark/anhui`）取这 7 个文件替换 `tests/golden/anhui/artifacts/`，原因写进 `tests/golden/anhui/golden_meta.json` 的 `refreeze_log`；其余 7 个已登记豁免文件、`deep_snapshot.json`、`findings_golden.json` 未动。重冻结后 `python -X utf8 tests/integration_real.py` 两条流水线退出码均为 0，**8 条用例全部通过**（含安徽 `test_gate_report_has_all_seven_checks`，安徽门禁 PASS、七星门禁 PASS）。这不是“为过门改基线”：差异先经评审确认是 377aeea 的有意输出变化，才更新冻结件。
 - 山许产物级回归原样保留（退出 0，PASS）。
 
 ## 28. 续跑沿用已确认配置（2026-12-24，优化方案 §2.2）

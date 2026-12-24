@@ -204,7 +204,7 @@ PASS
 - 安徽验收主测必须带 `--golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json`；不要用旧运行目录残留 findings 冒充重放。旧 42 条是新脚本重放旧金标准的回归，不是重新跑模型审了 42 条。
 - 不自动调用 LLM：S4/S5/S6 只有任务书/候选回收协议；未执行任务书不得说语义审查完成。`--polish yes` 在没有外部 pass 文件时走确定性 lint（`pass_engine=lint_auto_fix_deterministic`），不是两遍语义改写。
 - 7 项/8 项门禁证明引文可定位、旧问题不丢、数字无误改、快照一致、事实/计算可追溯；不等于事实抽取准确率/计算误报率经过人工标注评估（没有 precision/recall）。没有为招回更多数字而放宽三检验；安徽自动数字修订 0 条是预期。
-- 未改两个旧 skill 的任何文件；运行产物写在本项目 `_run/`；正常 `run.py` 只读取 `tests/golden/`。本次唯一一次 golden 更新是 P1.2 扩层后的快照重冻结，已在 `golden_meta.json` 的 `refreeze_log` 显式记录；维护命令写 `_run/` 副本不改 golden。
+- 未改两个旧 skill 的任何文件；运行产物写在本项目 `_run/`；正常 `run.py` 只读取 `tests/golden/`。截至 2026-12-24 的 golden 更新仅两次：P1.2 扩层后的快照重冻结，以及 2026-12-24 评审后 7 个确定性产物的上下标换算重冻结（第 9.3 节），均已记入 `golden_meta.json` 的 `refreeze_log`；维护命令写 `_run/` 副本不改 golden。
 
 ## 9. 2026-12-24 测试拆分：默认单测脱离历史目录（优化方案 §2.1）
 
@@ -254,6 +254,8 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 
 处置：按规则**没有**为过门刷新金标准，也没有自行登记豁免。它需要维护者二选一：评审后重冻结这 7 个产物，或把它们登记为预期变更。在此之前，安徽全新目录重跑的门禁会因 `artifacts` 一项 FAIL 而退出码 1；不能据此宣称“安徽门禁 7/7 PASS”。
 
+**后续处置（2026-12-24，选择重冻结）**。逐字段比对确认这 7 个文件合计 280 处字符串差异全部是 377aeea 的上下标字符换算（185+2+19+6+39+10+19），还原为 ASCII 后与旧冻结完全相等，结构/条目数/数字/判定不变。用当前代码全新重跑安徽（`_run/_benchmark/anhui`，`--packages core,hydro --area 两湖`）取这 7 个文件替换 `tests/golden/anhui/artifacts/`，原因记入 `tests/golden/anhui/golden_meta.json` 的 `refreeze_log`；其余 7 个已登记豁免文件、`deep_snapshot.json`、`findings_golden.json` 未改。重冻结后重跑集成套件：安徽 48.2 秒退出码 0、七星 24.1 秒退出码 0，**8 条用例全部通过**（通过 8 + 失败 0 + 错误 0 + 未验证 0），安徽门禁 PASS。§10 表的“集成套件 9 条”是重冻结前的历史记录。
+
 ## 10. 2026-12-24 续跑沿用已确认配置（优化方案 §2.2）
 
 **问题**。`run.py` 只看运行目录里有没有 `confirmed=true`，随后按**本次参数和默认值**重算配置。首轮选了整章深审、关了润色和开放审查，收尾只传 `--semantic-collect` 时会悄悄变回常规档、把两项打开、对象名回到“两湖”；同一目录还能被同名新稿复用。另外，旧的门禁/终检报告在检查包、金标准、旧结论校验**之前**就被删除，参数报错后旧结果已经没了。
@@ -284,9 +286,9 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 |---|---|
 | 全新目录（导出工作区、不含 `_run`）连续两次默认单测 | **187 项 OK / 187 项 OK**（约 31 秒/次；运行后 `_run/` 下只有自建的 `_selftest/`） |
 | 本机默认单测 | 187 项 OK |
-| 集成套件 | 与第 9.3 节相同：9 条 = 通过 7 + 失败 1 + 错误 1（安徽既有的 `artifacts` 漂移）；`run.py` 改造没有引入新的不通过 |
+| 集成套件 | 与第 9.3 节相同：9 条 = 通过 7 + 失败 1 + 错误 1（安徽既有的 `artifacts` 漂移）；`run.py` 改造没有引入新的不通过。（2026-12-24 重冻结后复跑：8 条全部通过，见第 9.3 节后续处置） |
 | 真实源稿续跑（临时目录，不碰历史运行目录）：七星 | 首轮 deep + 润色关 + 强条开 + `core,hydro,reservoir` + 开放关 + `--area 七星水库`，门禁 PASS；只带 `--semantic-collect` 续跑后 14 个字段全部一致、无 `open/`、无“两湖”、事实冲突 0；改 `--mode fast` 返回 2 且旧报告未动；换 `--area` 返回 3 |
-| 真实源稿续跑：安徽 | 带 `--golden`/`--legacy-findings` 的首轮与只带 `--semantic-collect` 的续跑，字段全部一致（含豁免清单、快照基线）；issues 243、降级批注 4；门禁仍只有既有的 `artifacts` FAIL（第 9.3 节） |
+| 真实源稿续跑：安徽 | 带 `--golden`/`--legacy-findings` 的首轮与只带 `--semantic-collect` 的续跑，字段全部一致（含豁免清单、快照基线）；issues 243、降级批注 4；门禁仍只有既有的 `artifacts` FAIL（第 9.3 节；2026-12-24 重冻结后已 PASS） |
 | 历史运行目录的**副本**（升级前的旧配置） | 默认返回 3、旧配置未动；`--adopt-source` 后退出 0，`config_version=2`，`run_config.pre-v2.json` 与旧配置逐字节相同 |
 
 **顺带发现（未改，属既有口径）**：门禁 `taskbooks` 项要求任务书 ≥5 份；只选 `core`（不带 hydro）、不润色的小文档本来就只有 3 份，会 FAIL。合成小报告的端到端用例因此只断言配置与文件摘要，不断言门禁。
