@@ -272,7 +272,7 @@ python -X utf8 scripts/calc/calc_review.py --extract _run/<run>/extract --out _r
 3. **事实抽取仍以配置字段的确定性正则+表格规则为主**：23 字段只覆盖列出的 five layers，不是任意事实；项目身份是文本聚类信息卡，水文成果只列提及；没有通用的“计数/范围/名称变体/张冠李戴”全域一致性器。两遍模型入口需外部候选文件，且与确定性已抽证据去重（不会重复计数）；`run.py` 无自动两遍 LLM 抽取。
 4. **计算自动覆盖面有限**：自动抽取仍是 5 个规则族（安徽 43 条）。通用 10 类公式/单位换算/占比/自定义四则是命题式（需模型/人给 formula/inputs/stated 或 expr），不是从任意自然语言自动发现算式；未做洪峰模数等更多量纲/区间规则；`E1-自定义` 只做四则安全求值。合理性区间目前只用于排涝模数；其他指标没有明确来源时按返工要求视为不满足 → 只批注。
 5. **自动数字修订默认 0 条**是 P0 的直接后果（四条候选全降级），不应为追求修订数放宽三检验。候选/三种修法/依据完整保留供人工选择。`number_revision` 机械护栏仍在，但语义正确性由 `revision_semantic_guard` + 三检验负责。
-6. **没有人工标注的深度金标准**（准确率/误报率无法给出）：`deep_snapshot.json` 只是确定性防回退快照（本次按 P1.2 正当扩层 12→23 卡并记录原因）；不是 precision/recall 标注集。
+6. **仍没有经人工确认的深度金标准**（不能给出验收用的准确率/误报率）：`deep_snapshot.json` 只是确定性防回退快照（本次按 P1.2 正当扩层 12→23 卡并记录原因）。2026-12-24 起 `tests/benchmark/` 提供了计分脚本 `score.py` 与 18 条**草稿**片段（`clips.json`，待领域人员复核确认）；在用 `confirmed` 片段计分前只报告观察值，详见 `tests/benchmark/README.md`。
 7. **强制条文仅任务书**：`--strong-articles yes` 列出 11 条摘录供模型/人对照，不自动判合规；完整条文库是 §1.3 不做项。
 8. **山许只有冻结产物、无源 docx**（本机未找到）：只做产物级回归 10 个文件（`det_table/citations/numbers/numbering/suspects` + `groupA1/A2/B/C/D`），差异均为已登记 `references_index` 序号前移，其余一致；未重抽、未重算 facts/calc/写回/报告。
 9. **自行决定的细节**：`doc.json` 用 `paragraphs` 数组（每项 `pid/ix/kind/text`）而非方案示意 `paras`；根目录另存 `facts.json`/`calc_checks.json` 副本；数字 guard 的“合理性区间”只给排涝模数建表；事实多数派不得绕过第二条；润色默认不开启（2026-12-23 起改为默认开，见 §22）、外部模型文件缺失时用确定性 auto（日志标 engine）；`--semantic-collect` 默认关，回收一律 comment；`max_bytes` 取十进制 120KB=122880；两遍候选并集去重（同字段/定位/同值）避免多算 mention。
@@ -304,7 +304,8 @@ tests/                    默认单测（只读仓库小样本与临时目录，
                           integration_real.py（真实源稿集成套件，显式运行）、regression_check.py、
                           shanxu_product_regression.py、synth_report.py（合成小报告）、
                           fixtures/semantic_probe_inputs、golden/anhui（含 deep_snapshot.json、golden_meta.json）、
-                          golden/shanxu（只产物）、selftest_*_output.txt、SELF_TEST.md
+                          golden/shanxu（只产物）、benchmark/（人工标注片段草稿与 score.py，见 tests/benchmark/README.md）、
+                          selftest_*_output.txt、SELF_TEST.md
 _run/                     验收运行目录与证据（anhui-rework、qixing-rework、anhui-deep-rework、anhui-semantic-smoke 等）
 .gitignore, .gitattributes  版本管理：_run 运行产物/测试报告样例/缓存不入库；* -text 关闭换行符转换（金标准按字节保存）
 ```
@@ -952,3 +953,12 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 特性表里的取值按“列是工况、未比对”列为待核实：溪山 14 条、胜利 12 条（例如正文总库容 366 万 m³，特性表“本次改造后”一栏是 383）。
 
 **本轮结果**：默认单测 242 项 OK（约 73 秒，其中 `tests/test_attribution.py` 29 项、`tests/test_completion.py` 26 项、`tests/test_startup_confirm.py` 23 项）；真实报告对照待核实条目均为特性表工况列与并列对象句，没有把跨对象误报换成大批待核实。
+
+## 31. 人工标注基准：计分脚本与草稿片段（2026-12-24，优化方案 §4）
+
+优化方案 §4 的效果评估先落地计分工具与首批片段，**没有**把草稿冒充满意度结论：
+
+- `tests/benchmark/clips.json`：18 条片段（多水库 8、单水库 5、排涝 5；真实冲突 2、条件不同但数值合理 15、证据不足 1），来自 7 份真实报告的原运行与原文摘录，每条记录对象、指标、工况、原文位置、预期处置、是否允许自动修订、原文依据；全部 `review_status: "draft"`，**待领域人员逐条复核后改为 `confirmed`**。
+- `tests/benchmark/score.py`：按对象/指标/条件/证据位置一对一匹配 `issues.json`，计问题准确率与召回率（分母为零记 N/A 并报原始计数）、错误自动修订数、跨对象误报与待核实数（并列）、耗时与返工量；默认只计 `confirmed`，草稿要显式 `--include-draft` 且输出标“仅观察值”。`tests/test_benchmark.py` 5 项用合成运行目录测计分脚本本身（默认单测不读 `_run/`）。
+- 现版本在 `_run/_benchmark/<报告>` 重跑确定性层后的观察值：骆驼湾、七星跨对象假冲突 0；乐平 4 条条件/部位不同的冲突误报、胜利 2 条原设计 vs 本次复核误报、安徽 3 条不同阶段成果误报、进贤 1 条分项误报；真实冲突（乐平正常蓄水位 152.0、安徽耕地 127/100）均命中；错误自动修订 0。说明 §3.2 解决了跨对象混池，**口径/工况/分项**仍是下一轮要处理的主要误报来源。
+- 计分口径、字段说明、观察值表与待办见 [tests/benchmark/README.md](tests/benchmark/README.md)。

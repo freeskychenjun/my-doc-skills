@@ -142,7 +142,7 @@ python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\0七星水
 - 事实卡仍以确定性正则/表格为主：hydro 数值字段按安徽排涝样例定制、reservoir 按对象绑定（多水库报告必须给主对象名）；判断不了的转待核实，不自动裁决；两遍模型入口需外部候选文件；无通用全域一致性器。
 - 水库包只有事实卡、没有公式；待复核命题只覆盖排涝模数与装机容量两类关系，候选排序是启发式。
 - 计算自动覆盖仅 5 个规则族；通用公式为命题式；排涝模数是唯一有明确合理性区间的指标。
-- 无人工标注深度金标准，只有防回退快照；无 precision/recall 数。
+- 仍无经人工确认的深度金标准（不能给验收用 precision/recall）：只有防回退快照；`tests/benchmark/` 已有计分脚本与 18 条草稿片段，复核前只报观察值（见 `tests/benchmark/README.md`）。
 - 强条只任务书；山许无源 docx 只产物级；完整条文库/其他包/整改闭环表为不做项。
 
 更完整说明、逐项差异和运行数字见 [README.md](README.md) 与 [tests/SELF_TEST.md](tests/SELF_TEST.md)。
