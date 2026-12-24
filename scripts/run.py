@@ -751,6 +751,14 @@ def main(argv=None):
                                                        "--out", out / "facts", "--area", fact_area])
         if rc != 0:
             return finish(rc, "[FAIL] 事实卡失败")
+        # 对象归属：--area 没命中、或有的取值判断不了属于谁时，日志里要说清楚，不能让人以为事实卡比对是完整的
+        _att = load(out / "facts" / "fact_attribution.json", None)
+        if isinstance(_att, dict):
+            if _att.get("notice"):
+                r.log("[事实归属] " + _att["notice"])
+            if _att.get("pending"):
+                r.log(f"[事实归属] {len(_att['pending'])} 条取值判断不了属于哪个对象（或所在表格列的口径不明），"
+                      "已列为待核实、未参与冲突判定与数字修订；见 facts/fact_attribution.json")
         # 先把上一轮 S4 计算复核写出的命题收进 calc_propositions.json，calc_review 才会复算它们
         r.step("4/8 计算命题回收 (pending_props --collect)", [PY, ROOT / "scripts/calc/pending_props.py",
                                                            "--extract", ext, "--out", out / "calc", "--collect"])

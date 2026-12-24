@@ -307,6 +307,8 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
         cl = "".join(
             f'<li>{chip(fmt_num(x.get("value")), "acc")} {x.get("count")} 处 · {esc("、".join(x.get("locs", []) or []))}'
             + (f'<div class="small">{esc("；".join(str(a.get("raw")) for a in (x.get("alls") or [])[:6]))}</div>' if x.get("alls") else "")
+            # 取值前的限定语（“下游十年一遇”“原设计”…）：冲突是不是工况不同，读的人一眼能看到
+            + (f'<div class="small">限定语：{esc("」「".join(str(q) for q in x["conditions"][:4]))}</div>' if x.get("conditions") else "")
             + "</li>"
             for x in clusters
         )
@@ -360,10 +362,38 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
                              '项目身份与水文成果层只罗列证据、不裁决对错。'
                              f'事实卡按对象名匹配（本次 <code>--area {esc(cfg.get("fact_area") or "两湖")}</code>），'
                              f'换报告请用 <code>--area</code> 指定本工程的对象名。</p>')
+    # 对象归属（水库包）：--area 没命中的提示、判断不了属于谁的取值（待核实）、各归属依据的条数
+    attribution = load(run / "facts" / "fact_attribution.json", {}) or {}
+    attr_html, attr_md = "", []
+    if attribution.get("notice"):
+        attr_html += (f'<p class="lead" style="color:var(--warn)"><b>对象归属提示：</b>{esc(attribution["notice"])}</p>')
+        attr_md.append(f"> 对象归属提示：{attribution['notice']}\n")
+    _pend = attribution.get("pending") or []
+    if _pend:
+        _groups = {}
+        for _x in _pend:
+            _groups.setdefault((_x.get("field"), _x.get("reason")), []).append(f"{_x.get('loc')}={_x.get('raw')}")
+        attr_html += (f'<h3>待核实的取值（{len(_pend)} 条，未参与冲突判定）</h3>'
+                      '<p class="small">这些取值判断不了属于哪个对象，或所在表格列的口径不明：保留原文列在这里，'
+                      '不计入事实卡比对，也不参与数字修订。</p>'
+                      '<div class="table-wrap" style="max-height:420px"><table><thead><tr><th>字段</th><th>原因</th>'
+                      '<th>位置 = 取值</th></tr></thead><tbody>'
+                      + "".join(f'<tr><td><b>{esc(k[0])}</b></td><td>{esc(k[1])}</td>'
+                                f'<td>{esc("、".join(v[:12]))}{" 等" if len(v) > 12 else ""}</td></tr>'
+                                for k, v in _groups.items()) + "</tbody></table></div>")
+        attr_md.append(f"\n### 待核实的取值（{len(_pend)} 条，未参与冲突判定）\n")
+        attr_md.append("这些取值判断不了属于哪个对象，或所在表格列的口径不明：保留原文列在这里，不计入事实卡比对，也不参与数字修订。\n")
+        attr_md += [f"- **{k[0]}**：{k[1]}。{'、'.join(v[:12])}{' 等' if len(v) > 12 else ''}" for k, v in _groups.items()]
+    if attribution.get("basis_counts"):
+        _basis = "；".join(f"{esc(k)} {n} 条" for k, n in attribution["basis_counts"].items())
+        attr_html += (f'<p class="small">对象归属：{_basis}；归到别的对象或水文站而排除 '
+                      f'{attribution.get("excluded_other_object", 0)} 条。机器可读：<a href="facts/fact_attribution.json">'
+                      'fact_attribution.json</a>。</p>')
     facts_html = f"""
 <section id="facts">
 <h2>二、跨章事实卡</h2>
 {facts_notice_html}
+{attr_html}
 <p class="lead">共 <b>{len(facts)}</b> 张事实卡（层：{esc("、".join(sorted(set(f.get("layer", "") for f in facts))))}），按文档多数派/唯一值/冲突策略归并；取值一致的卡片 {fact_cnt.get("consistent", 0)} 张，仅一处出现 {fact_cnt.get("single", 0)} 张，存在冲突 {fact_cnt.get("conflict_majority", 0) + fact_cnt.get("conflict_tie", 0)} 张。</p>
 <div class="table-wrap">{facts_table}</div>
 <h3>冲突卡片明细（{len(conflicts)} 张）</h3>
@@ -1028,13 +1058,20 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
         label, _ = FACT_STATUS.get(st, (st, ""))
         clusters = f.get("clusters") or []
         vals = "；".join(f"{fmt_num(cl.get('value'))}×{cl.get('count')}（{'、'.join(cl.get('locs', []) or [])}）" for cl in clusters)
+        if f.get("pending_count"):
+            label = f"{label}（另 {f['pending_count']} 条待核实）"
         md.append(f"| {f.get('key')} | {f.get('layer')} | {fact_value(f)} | {label} | {f.get('mention_count', len(f.get('mentions', [])))} | {vals} |")
     md.append("\n### 冲突明细\n")
     if conflicts:
         for c in conflicts:
             md.append(f"- **{c.get('key')}**（{FACT_STATUS.get(c.get('status'), (c.get('status'), ''))[0]}）：{c.get('summary', '')}")
+            cond = "；".join(f"{x.get('raw')}{c.get('unit', '')}←「{'」「'.join(x.get('conditions') or [])}」"
+                            for x in c.get("clusters") or [] if x.get("conditions"))
+            if cond:
+                md.append(f"  - 取值前的限定语（判断是不是工况不同）：{cond}")
     else:
         md.append("未发现事实冲突。")
+    md.extend(attr_md)
     if review_clear or review_ann:
         md.append(f"\n### S4 事实卡复核口径说明（撤单 {len(review_clear)} 个冲突 / {review_cleared_issues} 条问题；仍批注 {len(review_ann)} 个）\n")
         md.append("模型判为「口径不同 / 不成立」的冲突已从问题单与 Word 批注撤下，改为本节说明；"
