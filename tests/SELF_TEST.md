@@ -253,3 +253,40 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 原因已核实到字符级：这 7 个文件在历史运行 `_run/anhui-rework`（12-21）、`_run/anhui-deep-rework`（12-19）里与金标准完全一致；把两侧的 Unicode 上标字符（`²`、`³`）还原成 ASCII 后，本轮产物与金标准**完全相等**。差异全部来自 12-23 提交 `377aeea` 有意引入的“Word 上标格式（vertAlign）→ Unicode 上标字符”（`scripts/extract/lib_docx.py`），条目数与判定都没变。那次改动之后没有在全新目录重跑过安徽，旧目录里的门禁报告是改动前的，所以一直没暴露——这正是“默认单测读历史目录”的代价。
 
 处置：按规则**没有**为过门刷新金标准，也没有自行登记豁免。它需要维护者二选一：评审后重冻结这 7 个产物，或把它们登记为预期变更。在此之前，安徽全新目录重跑的门禁会因 `artifacts` 一项 FAIL 而退出码 1；不能据此宣称“安徽门禁 7/7 PASS”。
+
+## 10. 2026-12-24 续跑沿用已确认配置（优化方案 §2.2）
+
+**问题**。`run.py` 只看运行目录里有没有 `confirmed=true`，随后按**本次参数和默认值**重算配置。首轮选了整章深审、关了润色和开放审查，收尾只传 `--semantic-collect` 时会悄悄变回常规档、把两项打开、对象名回到“两湖”；同一目录还能被同名新稿复用。另外，旧的门禁/终检报告在检查包、金标准、旧结论校验**之前**就被删除，参数报错后旧结果已经没了。
+
+**改法**（`scripts/run.py`，调度器未改）。五项启动确认、源稿只读和数字修订保护原样保留。
+
+1. “命令行未指定”与“显式选默认值”分开：`--mode`、`--area`、`--semantic-min-confidence` 不给时是 `None`，其余开关仍是 `auto`/空串。
+2. `run_config.json` 升到 `config_version=2`：记源稿规范路径、内容摘要（sha256）、配置版本和最终生效值；`status`（running/finished）、`last_run`（本次动作与调试开关）、`history`（每次经确认的配置变化）。写入先写临时文件再替换。
+3. 同源同配置续跑：没给的字段继承旧值。显式参数与已确认配置不同 → 列差异，退出码 2；带 `--yes`（或交互确认）才执行并记入 `history`。
+4. 对象名或检查包与首轮不同、源稿内容与首轮不同（同路径换稿、同名异稿）、旧目录没有源稿摘要 → 退出码 3 拒绝复用，`--yes` 不能越过；升级前建的旧目录可用 `--adopt-source` 登记后继续（旧配置留底为 `run_config.pre-v2.json`）。
+5. 参数、检查包、输入和确认全部通过之后才建目录、清旧报告；被拒绝或待确认时运行目录一个字节都不动。`--skip-gate`、`--no-writeback`、`--semantic-collect` 只对本次生效。
+
+**回归用例**（`tests/test_startup_confirm.py`，23 项 = 原 5 项 + 新 18 项；方案 §2.2 的用例表逐行都有对应）。
+
+| 方案用例表的场景 | 现在的可观察结果 | 用例 |
+|---|---|---|
+| 首轮 deep、润色关、强条开、core + reservoir、开放关、对象甲水库；原稿原目录只加 `--semantic-collect` | 13 个配置字段与首轮逐项相同，不新开 S8（没有 `open/`），配置里不出现“两湖” | `test_collect_only_rerun_keeps_first_round_choices`、`test_same_source_rerun_inherits_every_confirmed_field` |
+| 首轮 deep，续跑显式传 fast | 列差异返回 2；`校审报告.html`、门禁、issues、配置的摘要不变；`--yes` 后执行并记入 `history` | `test_explicit_mode_change_needs_confirmation_and_leaves_old_report` |
+| 同路径替换正文后再回收，含传 `--yes` | 返回 3；旧 issues、门禁、Word 文件、配置摘要不变；同名异稿同样被拒 | `test_replaced_source_at_same_path_is_blocked_even_with_yes`、`test_changed_source_is_rejected_even_with_yes` |
+| 无效检查包或不存在的回归目录 | 参数报错返回 2；原门禁和终检文件仍在 | `test_invalid_package_or_missing_regression_input_leaves_old_results`、`test_unknown_package_and_bad_threshold_do_not_touch_the_directory` |
+| 全新目录、非交互、未确认 | 沿用待确认清单与退出码 2，连目录都不建 | `test_non_interactive_cli_exits_2_before_running_pipeline` |
+
+另有：对象名/检查包变了要换新目录、调试开关不沿用、运行状态原子更新、旧目录需 `--adopt-source`、被拒绝的启动不执行任何流水线步骤（进程内用 `Runner` 打桩验证）。
+
+**本轮结果**
+
+| 验证 | 结果 |
+|---|---|
+| 全新目录（导出工作区、不含 `_run`）连续两次默认单测 | **187 项 OK / 187 项 OK**（约 31 秒/次；运行后 `_run/` 下只有自建的 `_selftest/`） |
+| 本机默认单测 | 187 项 OK |
+| 集成套件 | 与第 9.3 节相同：9 条 = 通过 7 + 失败 1 + 错误 1（安徽既有的 `artifacts` 漂移）；`run.py` 改造没有引入新的不通过 |
+| 真实源稿续跑（临时目录，不碰历史运行目录）：七星 | 首轮 deep + 润色关 + 强条开 + `core,hydro,reservoir` + 开放关 + `--area 七星水库`，门禁 PASS；只带 `--semantic-collect` 续跑后 14 个字段全部一致、无 `open/`、无“两湖”、事实冲突 0；改 `--mode fast` 返回 2 且旧报告未动；换 `--area` 返回 3 |
+| 真实源稿续跑：安徽 | 带 `--golden`/`--legacy-findings` 的首轮与只带 `--semantic-collect` 的续跑，字段全部一致（含豁免清单、快照基线）；issues 243、降级批注 4；门禁仍只有既有的 `artifacts` FAIL（第 9.3 节） |
+| 历史运行目录的**副本**（升级前的旧配置） | 默认返回 3、旧配置未动；`--adopt-source` 后退出 0，`config_version=2`，`run_config.pre-v2.json` 与旧配置逐字节相同 |
+
+**顺带发现（未改，属既有口径）**：门禁 `taskbooks` 项要求任务书 ≥5 份；只选 `core`（不带 hydro）、不润色的小文档本来就只有 3 份，会 FAIL。合成小报告的端到端用例因此只断言配置与文件摘要，不断言门禁。

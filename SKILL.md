@@ -37,6 +37,18 @@ description: 对水利工程设计报告（.docx）做深度校审：统一抽�
 拿到用户答复后，带**显式参数**（可加 `--yes` 表示用户已确认）执行；用户明确说“都用默认 / 你定”才可以只带 `--yes` 执行。
 **脚本护栏**：非交互终端（agent 在 shell 里跑）、未传 `--yes`、且该运行目录此前未经确认（`run_config.json` 里没有 `confirmed=true`）时，`run.py` 不会静默按默认值开跑：它会打印上面这份待确认清单（含默认值）并以**退出码 2** 退出，等确认后重跑。已确认过的运行目录重跑（如收尾 `--semantic-collect`）可省略 `--yes`；强制重新确认就删 `run_config.json` 或换新运行目录。
 
+**续跑沿用已确认的配置（2026-12-24）**：同一份报告从启动到回收用同一个运行目录，命令行没给的字段继承上一轮的生效值——五项确认，以及 `--area`、开放写回、`--golden/--legacy-findings/--allow/--deep-baseline`、`--semantic-min-confidence`；`--skip-gate`、`--no-writeback`、`--semantic-collect` 只对本次生效，不沿用。`run_config.json` 记录源稿规范路径、内容摘要、配置版本与最终生效值。
+
+| 情形 | 结果 |
+|---|---|
+| 原稿、原目录，只带收尾参数（如 `--semantic-collect`） | 沿用首轮配置，不再按默认值重算（首轮选的深度档、关闭项、对象名都保持） |
+| 显式传入的字段与已确认配置不同（如首轮 deep，续跑传 `--mode fast`） | 先列差异，**退出码 2**；用户确认后带 `--yes` 才执行，变化记入 `run_config.json` 的 `history` |
+| `--area` 或检查包与首轮不同 | **退出码 3**，换新的运行目录（对象和规则变了，旧任务书、旧证据不能混用） |
+| 源稿内容与首轮不同（同路径换稿、同名异稿） | **退出码 3**，旧目录原封不动；要审新稿换新目录，要回收旧任务用首轮那份源稿 |
+| 升级前建的旧目录（配置里没有源稿摘要） | **退出码 3**；向用户核实当前文件就是当时的原稿后，加 `--adopt-source` 登记后续跑 |
+
+被拒绝或待确认时运行目录一个字节都不动；参数、检查包、输入和确认全部通过之后才清理旧的门禁/终检报告。
+
 ## 一条命令
 
 ```powershell
@@ -61,7 +73,7 @@ python -X utf8 scripts/run.py "<安徽源docx>" --out _run/anhui-deep-rework --y
 python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode fast --polish yes --strong-articles no --packages core,hydro --open yes --open-tier fast --yes
 ```
 
-- 退出码 0 = 门禁 PASS（有 N/A 时其余 PASS）；1 = 某步失败或门禁 FAIL；2 = 启动选项未经确认（非交互未传 `--yes`，脚本已打印待确认清单，未执行流水线）。日志 `<out>/run.log`；配置/退出码 `<out>/run_config.json`；机读门禁 `<out>/gate/gate_report.json`。**门禁 FAIL 不得交付**；`--skip-gate`/`--no-writeback` 仅调试。
+- 退出码 0 = 门禁 PASS（有 N/A 时其余 PASS）；1 = 某步失败或门禁 FAIL；2 = 启动选项未经确认（非交互未传 `--yes`，或显式参数与已确认配置不同，脚本已打印待确认清单/差异，未执行流水线）；3 = 拒绝复用运行目录（源稿换了、对象名或检查包变了、旧目录没有源稿摘要）。日志 `<out>/run.log`；配置、运行状态与退出码 `<out>/run_config.json`；机读门禁 `<out>/gate/gate_report.json`。**门禁 FAIL 不得交付**；`--skip-gate`/`--no-writeback` 仅调试。
 - 主要开关：`--polish auto/no/yes`（默认 auto，即开；`--polish no` 才关闭润色阶段）、`--strong-articles auto/no/yes`（默认 no；交互时询问；只生成任务书）、`--packages core,hydro,reservoir`、`--open auto/no/yes`（默认 auto，即开）、`--open-writeback auto/no/yes`（默认 auto，即开）、`--open-tier auto/fast/full/standard/deep`（默认 auto：交互时选档，非交互回退速审档）、`--mode fast/deep`、`--golden <dir>`、`--legacy-findings <json>`、`--allow <csv>`、`--deep-baseline <json>`、`--semantic-collect`。全部见 `python scripts/run.py --help`。
 
 ### 启动确认（方案 §4）
@@ -98,7 +110,7 @@ python -X utf8 scripts/squad.py --run <out> --lean --json status
 3. **S5 两遍**：每批各做一遍独立复核，写 `tasks/out/S5-pass1-bNN.json` 与 `S5-pass2-bNN.json`（`passes.pass1` / `passes.pass2`）。**两个文件、两个独立上下文才算两票**，同一文件里写两遍记 `single_pass`。条目带 `decision`/`reason`/`new_sev`/`restated_detail`：`downgrade` 必须给 `restated_detail`（降级后仍成立的陈述），回收器用它取代原陈述；`new_sev` 在 keep 时取较低者、downgrade 时直接采用。
 4. **仲裁**：`python scripts/issues/build_s5_arbitration.py --run <out>` → `tasks/s5_packets/arbitration.json`；对 `conflicts` 逐条裁决，写 `tasks/out/S5-arbitration.json`（`arbitration` 数组；条目多时拆成分片 `S5-arb-bNN.json`，每片不超过 14 条、两个仲裁者并行）。两遍一致或经仲裁的才进入下一步。
 5. **S6 证据包**：`python scripts/issues/build_s6_packets.py --run <out> [--min-confidence 0.7] [--only-keys 文件]` → `tasks/s6_packets/batchNN.json`，每条带定位处原文和**问题陈述里引用到的每个段落/表格原文**（`cited`），查证者不必回查；`--min-confidence` 与回收阈值一致可省掉必被阈值拦下的条目；仲裁后新增的条目用 `--only-keys` 只打包这些。逐批查证，写 `tasks/out/S6-verify-bNN.json`（`verified` 数组；`ok=false` 被拒收；`ok=true` 且给 `source` 才把 `evi` 从 E4 升到 E2/E3——全判 ok 却不给出处，这一遍等于白做）。陈述只是节号、段落号写错而实质成立的，查证者给 `restated_detail`（更正后的完整陈述）并判 `ok=true`，回收器用它取代原陈述；S6 判不通过的条目交回重议后，主审人可写 `S6-manual-*.json` 覆盖（回收结果标 `manual_override`）。回收报告会汇总 S6，出现“全部通过且零出处”时告警。
-6. **回收**：`python -X utf8 scripts/run.py "<docx>" --out <out> --yes --semantic-collect [--semantic-min-confidence 0.6] [--area <对象名>]`
+6. **回收**：`python -X utf8 scripts/run.py "<docx>" --out <out> --yes --semantic-collect [--semantic-min-confidence 0.6] [--area <对象名>]`。续跑沿用这个目录已确认的配置，不必逐项重带首轮参数；但**不要在收尾时改对象名、深度档或关闭项**——显式传入且与首轮不同会先列差异（退出码 2），`--area`/检查包不同直接被拒（退出码 3）。源稿必须是首轮那一份（按内容摘要核对）。
 7. **S7 批注提要（写回前，面向作者的批注三行：要点 + 问题描述 + 建议；交付前必做）**：问题单定稿后跑 `python -X utf8 scripts/writeback/comment_briefs.py --run <out> --prepare`，按 `tasks/S7-comment-brief.md` 给每条 `fix=comment` 问题写提要 `tasks/out/S7-comment-brief.json`（`[{"id":"I0001","title":"…","detail":"…","advice":"…"}]`；`title` 写哪里/什么不对，≤22 字；`detail` **必填**，1～3 句写清“问题是什么 + 依据是什么”，≤150 字；`advice` 写怎么改/核实什么，≤50 字；不写段落号/问题编号/证据等级）。只给 title+advice 的旧两行提要会被 `--collect` 拒收（2026-12-23 用户反馈“批注中的问题描述过于简单”后由两行扩成三行）。写完 `python -X utf8 scripts/writeback/comment_briefs.py --run <out> --collect` 校验并落 `writeback/comment_briefs.json`，再跑写回。**没有提要时 `attach_comments` 的确定性压缩兜底会把话截成半句（如「…改为“在余干县大溪…”」），读者会当成问题没进 Word（2026-12-23 进贤实测 40/74 条带省略号，用户中招）**；`run.py` 与 `attach_comments` 现在会打印 `[警告] S7 批注提要未生效`，交付前确认 `writeback/attach_report.json` 的 `briefs_fallback == 0`。提要可由主会话直接写，也可派子代理写（74 条拆 4 份约 3 分钟）；`issues.json` 重跑后 id 变了要重新 prepare/collect。重跑 `run.py` 收尾**必须带 `--semantic-collect`**，否则 `build_issues` 会把语义问题冲掉（实测 74→6）。
 
 **派子代理的纪律**：同时在跑的不超过 4 个（两份报告实测时 15 个以上并发把运行时内存耗尽，后台任务全部中断且没写出结果）——这是**全局**槽位，S4/S5/S6/S8 共用 `scripts/squad.py` 的账，不按阶段各算 4 个；默认 4，确需补槽可用 `--slots` 调到至多 16（8 路重上下文实测内存余量 10.9 GB、吞吐只 +18%，默认不放开，见 README §23）；每个子代理只读一个文件、只写一个文件；要求它**开工先落盘合法 JSON 骨架、每完成 1–2 条就把已有结果整体重写进输出文件并写进度心跳**，**全部完成后再写 `tasks/squad/done/<task_id>.json`**。每收到一个完成通知就 `squad next` 补槽，不要等整批。
