@@ -194,10 +194,22 @@ def load(run_dir, here):
     return reqs, by_id, meta, cats, doc_name, doc_dir, locators
 
 
+def load_completion(run_dir):
+    """完成情况：与 build_report.py、run.py 的收尾输出共用 scripts/report/completion.py 这一份，
+    汇总报告的首页同样先回答“审完了吗”。不是深度校审的运行目录（没有 run_config.json）时返回 None。"""
+    if not os.path.exists(os.path.join(run_dir, "run_config.json")):
+        return None
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import completion
+    return completion.collect(run_dir)
+
+
 # ============================================================
 # Markdown 渲染
 # ============================================================
-def render_markdown(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30):
+def render_markdown(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30, comp=None):
     xf = xform or (lambda t: t)
     lines = []
     lines.append(f"# 《{doc_name}》智能校审报告\n")
@@ -205,6 +217,9 @@ def render_markdown(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30
                  f"表格：{meta.get('tables','-')}　标题：{len(meta.get('headings',[]))}\n")
     lines.append("- 校审依据：检查要求.md（8 大类 42 条）；标准清单：水利标准.md；法规清单：法律法规.md\n")
     lines.append("- 生成方式：确定性脚本（抽取+机器证据）+ 并行语义检查（subagent）\n")
+    if comp is not None:
+        import completion
+        lines.append(completion.render_markdown(comp).rstrip("\n") + "\n")
     lines.append("\n> 每条检查均附【要求原文】【结论】【依据/定位】；即便符合也给出主要分析结论。\n")
     for cat, items in cats.items():
         lines.append(f"\n## {CAT_TITLES.get(cat, cat)}\n")
@@ -339,6 +354,28 @@ body { font-family:"Microsoft YaHei","PingFang SC","Helvetica Neue",Arial,sans-s
 .ev div { margin:2px 0; line-height:1.55; }
 .ev code, .rid { background:#eef1f5; padding:1px 6px; border-radius:4px; }
 .footer { text-align:center; color:#9aa0a6; font-size:12px; margin:24px 0 4px; }
+/* 完成情况（与深度校审报告首页同一份，见 scripts/report/completion.py） */
+.completion-banner { padding:0 20px 0 14px; }
+.completion-verdict { display:inline-block; margin:14px 0 -6px; padding:5px 14px; border-radius:999px;
+    font-size:14px; font-weight:600; background:#fff; box-shadow:0 2px 12px rgba(0,0,0,.06); }
+.vcl-ok { color:#1b8a3a; } .vcl-warn { color:#e65100; } .vcl-bad { color:#c62828; } .vcl-muted { color:#666; }
+#completion { background:#fff; border-radius:12px; padding:20px 26px; margin-bottom:18px; box-shadow:0 2px 12px rgba(0,0,0,.06); }
+#completion h2 { margin-top:0; }
+#completion h3 { font-size:15px; margin:14px 0 6px; color:#555; }
+#completion p.lead { font-size:14px; margin-bottom:10px; }
+#completion .small { font-size:12.5px; color:#888; }
+#completion ul.tight { margin:4px 0 8px 18px; padding:0; font-weight:400; font-size:13px; }
+#completion ul.tight li { margin:2px 0; }
+#completion .chip { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; white-space:nowrap;
+    background:#f0f0f0; color:#555; font-weight:600; }
+#completion .chip.ok { background:#e8f5e9; color:#1b8a3a; } #completion .chip.warn { background:#fff3e0; color:#e65100; }
+#completion .chip.bad { background:#ffebee; color:#c62828; } #completion .chip.acc { background:#e3f2fd; color:#1565c0; }
+#completion .chip.muted { background:#f0f0f0; color:#666; }
+#completion table { width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:8px; }
+#completion th, #completion td { padding:6px 8px; text-align:left; vertical-align:top; border-bottom:1px solid #eee; font-weight:400; }
+#completion th { background:#f8f7ff; color:#6c5ce7; white-space:nowrap; }
+#completion td code { background:#f3f3f3; padding:1px 5px; border-radius:4px; font-size:11.5px; }
+@media print { #completion { box-shadow:none; padding:10px 14px; } }
 @media print {
   body { background:#fff; }
   .header { padding:18px 28px; box-shadow:none; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
@@ -399,7 +436,7 @@ def _stat_card(cls, number, label):
             f"<div class='label'>{label}</div></div>")
 
 
-def render_html(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30):
+def render_html(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30, comp=None):
     esc = html.escape
     xf = xform or (lambda t: t)
     total = {k: 0 for k in VERDICTS}
@@ -411,6 +448,11 @@ def render_html(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30):
     n_issue = total["部分符合"] + total["不符合"]
     rate = f"{n_pass / n_total * 100:.1f}%" if n_total else "0%"
     n_na = total["不适用"]
+    verdict = ""
+    if comp is not None:
+        import completion
+        verdict = (f"<div class='completion-verdict vcl-{completion.VERDICT_CLS.get(comp['verdict'], 'muted')}'>"
+                   f"审完了吗：{esc(comp['verdict_label'])}</div>")
 
     P = []
     P.append("<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>")
@@ -428,6 +470,8 @@ def render_html(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30):
              f"<span>检查项：{n_total}</span>")
     P.append("<span>校审依据：检查要求.md（8 大类 42 条）· 水利标准.md · 法律法规.md</span>")
     P.append("</div></div>")
+    if verdict:
+        P.append(f"<div class='completion-banner'>{verdict}</div>")
 
     P.append("<div class='container'>")
     # 侧边目录
@@ -447,6 +491,9 @@ def render_html(reqs, by_id, meta, cats, doc_name, xform=None, max_issues=30):
     if n_na:
         P.append(_stat_card("na", n_na, "不适用"))
     P.append("</div>")
+    if comp is not None:
+        import completion
+        P.append(completion.render_html(comp))
     # 筛选条
     P.append("<div class='filter-bar'><span class='label'>筛选：</span>")
     P.append("<button class='filter-btn active' onclick=\"filterResults('all',this)\">全部</button>")
@@ -547,15 +594,16 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     reqs, by_id, meta, cats, doc_name, doc_dir, locators = load(run_dir, here)
     xform = make_xform(locators)
+    comp = load_completion(run_dir)
 
     written = []
     if fmt in ("md", "both"):
-        md = render_markdown(reqs, by_id, meta, cats, doc_name, xform, max_issues)
+        md = render_markdown(reqs, by_id, meta, cats, doc_name, xform, max_issues, comp)
         p = os.path.join(doc_dir, f"{doc_name}_校审报告.md")
         open(p, "w", encoding="utf-8").write(md)
         written.append(p)
     if fmt in ("html", "both"):
-        h = render_html(reqs, by_id, meta, cats, doc_name, xform, max_issues)
+        h = render_html(reqs, by_id, meta, cats, doc_name, xform, max_issues, comp)
         p = os.path.join(doc_dir, f"{doc_name}_校审报告.html")
         open(p, "w", encoding="utf-8").write(h)
         written.append(p)

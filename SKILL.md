@@ -82,7 +82,9 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode 
 
 脚本的交互确认（仅 TTY 交互终端且未传 `--yes` 时触发）：0. 是否用整章深度档（`--mode deep`）？默认按当前值；① 逐段润色？默认是（可回 n 关闭）；② 强制性条文逐条对照？必问，默认否（只加任务书，不自动判）；③ 检查包？先自动推荐，回车接受或手输修改；④ 做开放审查？默认是；选是后接着选档（1 速审档约 1 小时 / 2 完整档约 8 小时 / 3 深度档约 12 小时，回车速审）。开放写回默认开、`--area` 由 agent 按报告指定，这两项不问；`--open-writeback no` 可关写回。选择与 `confirmed` 标记写入 `run_config.json`。可识别的包是 `core/hydro/reservoir`，其他包会报错。
 
-**非交互护栏**：非 TTY、未传 `--yes` 且该运行目录没有 `confirmed=true` 的 `run_config.json` 时，`run.py` 不按默认值开跑：打印待确认清单（含每项默认值）并**退出码 2**，不执行流水线。带 `--yes`（表示已获用户确认）或该查看已有 `confirmed=true` 的运行目录时才继续；`--yes` 下的取值：校审深度按 `--mode`（默认 fast）、逐段润色开、强条否、自动推荐包、开放审查开并写回（未指定 `--open-tier` 用速审档）。
+**非交互护栏**：非 TTY、未传 `--yes` 且该运行目录没有 `confirmed=true` 的 `run_config.json` 时，`run.py` 不按默认值开跑：打印待确认清单（含每项默认值）并**退出码 2**，不执行流水线。带 `--yes`（表示已获用户确认）或该查看已有 `confirmed=true` 的运行目录时才继续；新目录里 `--yes` 下的取值：校审深度按 `--mode`（默认 fast）、逐段润色开、强条否、自动推荐包、开放审查开并写回（未指定 `--open-tier` 用速审档）；已有目录沿用上面“续跑沿用已确认的配置”。
+
+**审完了吗（交付判定，2026-12-24）**：校审报告首页第一屏（HTML 与 Markdown）是“零、审完了吗”，`run.py` 收尾也会打印同一段，机读在 `<out>/completion.json`。判定只有三种：**可交付**（门禁通过、已选任务全部交卷并回收、Word 已写回并终检）/ **阶段性结果**（门禁通过但还有没做完的，按阶段列出待交或失败的任务 ID 与续跑动作）/ **阻止正式交付**（门禁 FAIL、被跳过或没跑，列出失败项或待执行的检查）；另列证据限制（语义条目的证据等级、未查证的补充建议、N/A 的门禁项、旧 42 条是重放而不是重审）。它读的是本轮配置、任务书清单、派单板账本、实际产出与回收记录：手工执行的任务书按有效产出计入；没有派单板时不默认全部完成；动态生成的 S5/S6 要等上游交齐才算数。**最终回复照这一段说，不要只凭退出码 0 或门禁 PASS 说“审完了”**。随时可查：`python -X utf8 scripts/report/completion.py --run <out>`（退出码 0 可交付 / 2 阶段性结果 / 1 阻止交付）。
 
 ## 流水线与产物
 ## 语义阶段怎么跑（S4 → S5 → S6 → 回收）
@@ -248,6 +250,7 @@ python -X utf8 tests/integration_real.py --list               # 真实源稿集�
 python -X utf8 tests/integration_real.py --anhui-docx "<安徽源docx>" --qixing-docx "<七星源docx>" [--require-all]
 #   集成套件在独立目录 _run/_integration/ 重跑流水线后断言；缺源稿时逐条报“未验证”（--require-all 时返回非零）
 python tests/shanxu_product_regression.py                      # 山许：只有冻结产物，仅产物级回归（不是全链路）
+python -X utf8 scripts/report/completion.py --run <out>        # 审完了吗：与报告首页同一份完成情况（0 可交付 / 2 阶段性 / 1 阻止交付）
 
 # 仅显式维护快照（评审 diff 后）
 python scripts/quality_gate.py --run _run/anhui-rework --golden tests/golden/anhui `

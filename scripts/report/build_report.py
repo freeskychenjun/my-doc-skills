@@ -124,6 +124,26 @@ def main():
     cfg = load(run / "run_config.json", {})
     rewrites = load(run / "writeback" / "rewrites.json", [])
 
+    # ---- 完成情况：首页先回答“审完了吗”。与 assemble_report.py、run.py 收尾输出共用 completion.collect() 这一份，
+    #      并落 completion.json 供最终回复引用；算不出来时如实写明，不默认“全部完成”。
+    try:
+        import completion
+        done = completion.collect(run)
+        completion.write(out_dir, done)
+    except Exception as e:  # noqa: BLE001
+        done = None
+        print(f"[build_report] WARN 完成情况无法生成：{type(e).__name__}: {e}")
+    if done:
+        completion_html = completion.render_html(done)
+        completion_md = completion.render_markdown(done)
+        completion_head = (f'<a href="#completion">审完了吗：{esc(done["verdict_label"])}</a>')
+        hero_verdict = f" ｜ 审完了吗 {esc(done['verdict_label'])}"
+    else:
+        completion_html = ('<section id="completion"><h2>零、审完了吗</h2>'
+                           '<p class="lead">完成情况无法生成（见运行日志），不能据此认为审查已完成。</p></section>')
+        completion_md = ("## 审完了吗\n\n完成情况无法生成（见运行日志），不能据此认为审查已完成。\n")
+        completion_head, hero_verdict = '<a href="#completion">审完了吗</a>', ""
+
     # root-level copies, convenient for acceptance
     for src, name in ((run / "facts" / "facts.json", "facts.json"),
                       (run / "calc" / "calc_checks.json", "calc_checks.json"),
@@ -902,6 +922,7 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
         ("writeback/verify_report.json", "写回终检"),
         ("gate/gate_report.json", "质量门禁报告"),
         ("run_config.json", "运行配置与 artifacts 允许清单"),
+        ("completion.json", "完成情况：质量门禁、各阶段委托任务的交卷与回收、证据限制（与首页“审完了吗”同一份）"),
     ]
     art_rows = []
     for rel, desc in artifacts:
@@ -947,12 +968,13 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 <div class="eyebrow">design-report-deep-review · 深度校审报告</div>
 <h1>{esc(doc_name)}</h1>
 <p>源文档：{esc(docx_path)}</p>
-<p>{n_para} 段 · {n_tab} 表 ｜ 检查项 {len(results)} ｜ 问题 {len(issues)} ｜ 自动修订 {iss_by_fix.get("revise", 0)} ｜ 门禁 {esc("PASS" if gate_ok else ("FAIL" if gate else "未运行"))}</p>
+<p>{n_para} 段 · {n_tab} 表 ｜ 检查项 {len(results)} ｜ 问题 {len(issues)} ｜ 自动修订 {iss_by_fix.get("revise", 0)} ｜ 门禁 {esc("PASS" if gate_ok else ("FAIL" if gate else "未运行"))}{hero_verdict}</p>
 </div></header>
 <nav class="toc"><div class="wrap">
-<a href="#summary">结论摘要</a><a href="#facts">事实卡</a><a href="#calc">计算复核</a><a href="#issues">问题清单</a><a href="#revisions">自动修订</a><a href="#legacy42">旧 42 条</a><a href="#gate">质量门禁</a><a href="#artifacts">产物</a>
+{completion_head}<a href="#summary">结论摘要</a><a href="#facts">事实卡</a><a href="#calc">计算复核</a><a href="#issues">问题清单</a><a href="#revisions">自动修订</a><a href="#legacy42">旧 42 条</a><a href="#gate">质量门禁</a><a href="#artifacts">产物</a>
 </div></nav>
 <main class="wrap">
+{completion_html}
 {summary_html}
 {facts_html}
 {calc_html}
@@ -977,7 +999,8 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
     md.append(f"- 规模：{n_para} 段 / {n_tab} 表；检查项 {len(results)}；问题 {len(issues)}；自动修订 {iss_by_fix.get('revise', 0)}；批注 {verify.get('comments_written', len(issues))}")
     md.append(f"- 门禁：**{'PASS' if gate_ok else ('FAIL' if gate else '未运行')}**；报告生成：{generated}")
     md.append(f"- 带修订与批注的 Word：`{final_docx}`" if final_docx else "- 本次未生成写回 Word")
-    md.append("\n## 一、结论摘要\n")
+    md.append("\n" + completion_md)
+    md.append("## 一、结论摘要\n")
     md.append("| 指标 | 值 |\n|---|---|")
     for n, lbl, _ in cards:
         md.append(f"| {lbl} | {n} |")

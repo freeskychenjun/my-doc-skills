@@ -290,3 +290,30 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 | 历史运行目录的**副本**（升级前的旧配置） | 默认返回 3、旧配置未动；`--adopt-source` 后退出 0，`config_version=2`，`run_config.pre-v2.json` 与旧配置逐字节相同 |
 
 **顺带发现（未改，属既有口径）**：门禁 `taskbooks` 项要求任务书 ≥5 份；只选 `core`（不带 hydro）、不润色的小文档本来就只有 3 份，会 FAIL。合成小报告的端到端用例因此只断言配置与文件摘要，不断言门禁。
+
+## 11. 2026-12-24 报告首页回答“审完了吗”（优化方案 §3.1）
+
+**问题**。退出码 0 或门禁 PASS 只说明产物检查通过，回答不了“用户委托的审查还剩哪些工作”：语义任务书是不是只生成了没执行、S5/S6 交没交、开放审查有没有块没读完，要另外翻好几个文件。
+
+**改法**。新增 `scripts/report/completion.py`，`collect()` 只读运行目录，算出一份完成情况；校审报告（`build_report.py`，HTML 与 Markdown 首页第一屏“零、审完了吗”）、汇总脚本（`assemble_report.py`）和 `run.py` 的收尾输出共用它，并落 `completion.json`。三件事分开看：
+
+- **质量门禁**：FAIL、被跳过或没跑 → 阻止正式交付，列出失败项或待执行的检查；`--no-writeback` 的调试运行同样不算可交付。
+- **委托范围完成度**：按 13 个阶段列出已交 / 应交、待交或失败的任务 ID、失败原因与续跑动作。任务清单取“任务书索引 + 派单板账本 + `tasks/out` 实际产出”的并集，产出要有效（在、是合法 JSON 对象、关键数组在；派单板带 key 覆盖要求的按它核）才算交卷，所以手工执行的任务书也计入，零候选的合法产出算“查了、没问题”。没有派单板时不默认全部完成；S5/S6 是动态生成的，必须上游交齐且派单板收口才算完成，否则写“S4 还没交齐，候选尚未打包复核”这类实际状态。产出交齐了还要有比产出新的回收记录才算“已回收”。
+- **证据限制**：语义条目的证据等级（E4 / 经 S6 给出处的 E2·E3）、未查证的低置信补充建议、速审档未经独立复核、N/A 的门禁项（保留 N/A，不算通过）、旧 42 条是重放而不是重审。
+
+**回归用例**（`tests/test_completion.py`，26 项）。方案要求核对的情形逐一模拟：
+
+| 情形 | 预期 | 用例 |
+|---|---|---|
+| 未生成任务 | S4“任务书尚未生成”，阶段性结果 | `test_no_taskbooks_generated` |
+| 仅生成任务书 | 0/N，列出待交 ID；S5/S6 未开始；回收未完成 | `test_taskbooks_only_lists_missing_ids` |
+| 有效的零发现结果 | S4 完成，S5/S6 为 N/A（零候选），可交付 | `test_valid_zero_finding_outputs_count_as_done` |
+| 已完成但未回收 | 交卷齐但不给“可交付”，提示带 `--semantic-collect`；回收后又有新产出也要重收 | `test_done_but_not_collected`、`test_collection_record_older_than_outputs_needs_recollect` |
+| 部分失败 | 失败任务的 ID 与原因、待交 ID、续跑动作 | `test_partial_failure_lists_failed_and_pending` |
+| 全量完成 | 可交付，列实际执行范围、未启用项、N/A 原因 | `test_full_completion_is_deliverable_with_scope_and_na` |
+| 动态 S5/S6 的上游 | S4 没交齐 / 派单板没收口时 S5、S6 不算完成 | `test_dynamic_s5_s6_wait_for_upstream` |
+| 没有派单板 | 手工产出计入，坏 JSON 不算交卷，并写明无法确认派发 | `test_manual_outputs_count_without_a_board`、`test_invalid_output_does_not_count_even_if_board_says_complete` |
+| 门禁 FAIL / 跳过 | 阻止正式交付，列出失败项 | `test_gate_fail_blocks_delivery_and_lists_failed_checks`、`test_gate_skipped_or_missing_blocks_delivery` |
+| HTML / Markdown / 最终回复同一结果 | 三种输出带同一句摘要与判定；HTML 转义；报告首页排在结论摘要之前 | `RenderConsistencyTests`（5 项） |
+
+**真实运行对照**（在历史运行目录的**副本**上跑，不写原目录）：进贤 `jinxian-20261223-v2` → 阶段性结果（S4 16/16、S5 8/8、S6 5/5、已回收，但开放审查 4 块里 1 块没读完）；安徽 `anhui-rework` → 阶段性结果（只生成了任务书，整章审查 0/5）；安徽 `anhui-deep-rework` → 阶段性结果（0/27，强条任务书 1 份未交）。三个都与人工查看产物的结论一致。

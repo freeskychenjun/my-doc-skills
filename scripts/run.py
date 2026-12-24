@@ -915,6 +915,17 @@ def main(argv=None):
         p = out / rel
         print(f"  {'✓' if p.exists() else '·'} {p}")
     print("=" * 70)
+    # 最终回复与报告首页用同一份完成情况（build_report 落的 completion.json）：还剩哪些工作照着这里说
+    comp = load(out / "completion.json", None)
+    if isinstance(comp, dict) and comp.get("verdict"):
+        sys.path.insert(0, str(ROOT / "scripts" / "report"))
+        try:
+            import completion
+            print("\n" + completion.render_console(comp))
+        except Exception as e:  # noqa: BLE001
+            print(f"\n[审完了吗] {comp.get('verdict_label')}；逐阶段情况见 {out / 'completion.json'}"
+                  f"（控制台摘要无法生成：{e}）")
+        print("=" * 70)
     return finish(0 if ((a.skip_gate or gate_rc == 0) and not taskbooks_failed) else 1)
 
 
