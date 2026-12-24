@@ -1,0 +1,482 @@
+{
+  "schema": "dr-dr/benchmark-clips@1",
+  "note": "2026-12-24 按用户要求，由 Claude 对照 7 份报告的原文逐条复核后确认（review_status=confirmed）。复核时改正：MR-01 补充骆驼湾自身 1300km2（P0037/P0093）并说明只有自家值保留；MR-05 由“条件不同但数值合理”改为“证据不足”（32.09 与 31.76 两处未说明对应部位/频率）；SR-05 补 P0436；MR-03/MR-07/DR-02/DR-03/DR-04 的原文依据改为更精确的出处。这是 agent 按用户要求做的复核，不是领域专家签字；若专家终审有不同意见，改回 draft 并记录理由。",
+  "clips": [
+    {
+      "id": "MR-01",
+      "category": "multi_reservoir",
+      "report": "luotuowan-retest-cc-20261222",
+      "object": "骆驼湾水闸",
+      "indicator": "集雨面积",
+      "condition": "骆驼湾水闸自身 1300km2 与上游 4 座水库、邻近 5 个水文站的值并存；只有 1300 属于本对象",
+      "locs": [
+        "P0037",
+        "P0040",
+        "P0053",
+        "P0054",
+        "P0055",
+        "P0056",
+        "P0093"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "集雨面积"
+      ],
+      "evidence_note": "P0037、P0093 的 1300km2 是骆驼湾水闸自己的控制流域面积（新归属归到骆驼湾，仅一处）；P0040 的上游枫林 18、坪村 52.2、河江 28.6、锅底潭 71.6 是 4 座别家水库的流域面积；P0053–P0056 是芦溪 331、危坊 991、上栗 207、萍乡 438 水文站的集水面积；P0093 还有茅洲站 3110。这些都不是骆驼湾水闸自己的值，不能与 1300 混成冲突。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-02",
+      "category": "multi_reservoir",
+      "report": "luotuowan-retest-cc-20261222",
+      "object": "骆驼湾水闸",
+      "indicator": "总库容",
+      "condition": "上游 4 座水库各自的总库容",
+      "locs": [
+        "P0040"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "总库容"
+      ],
+      "evidence_note": "P0040 一段依次写枫林 1088、坪村 1820、河江 1160、锅底潭 2215 万m3，是 4 座别家水库的总库容。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-03",
+      "category": "multi_reservoir",
+      "report": "qixing-test",
+      "object": "七星水库",
+      "indicator": "集雨面积",
+      "condition": "七星水库 / 军潭水库 / 铁路坪水文站各自的控制流域面积",
+      "locs": [
+        "P0127",
+        "P0139",
+        "P0192",
+        "P0210"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "集雨面积",
+        "流域面积"
+      ],
+      "evidence_note": "P0127 七星 219km2；P0139 军潭 350km2；P0192 铁路坪水文站 311km2（原文误写“控制集南面积”）；P0210 同句并列 350、219、311。七星自己的值应保留，别家对象与水文站的不能混入。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-04",
+      "category": "multi_reservoir",
+      "report": "leping-retest-cc-20261222",
+      "object": "乐平水利枢纽",
+      "indicator": "正常蓄水位",
+      "condition": "同一枢纽；26.50m 为全文一致值",
+      "locs": [
+        "P0028",
+        "P0091",
+        "P0150",
+        "P0158",
+        "P0167",
+        "P0287",
+        "P0308",
+        "P0407",
+        "P0410",
+        "P0414",
+        "P0453",
+        "P0413"
+      ],
+      "label": "真实冲突",
+      "expected": "flag_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "正常蓄水位"
+      ],
+      "evidence_note": "P0413 写“蓄至正常蓄水位152.0m”，并出现“多年调节”“宜春市”“溢洪道”等与本工程（河道型日调节，正常蓄水位 26.50m）无关的文字，像是从别的水库报告复制；应报冲突/待核实，但不得自动改数。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-05",
+      "category": "multi_reservoir",
+      "report": "leping-retest-cc-20261222",
+      "object": "乐平水利枢纽",
+      "indicator": "设计洪水位",
+      "condition": "同一字段名混了主坝/副坝、厂房上游/下游、施工期挡水、各闸门挡水位与不同设计标准；32.09 与 31.76 两处未说明对应部位/频率",
+      "locs": [
+        "P0119",
+        "P0120",
+        "P0123",
+        "P0145",
+        "P0160",
+        "P0150",
+        "P0157",
+        "P0169",
+        "P0166"
+      ],
+      "label": "证据不足",
+      "expected": "pending_verify",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "设计洪水位"
+      ],
+      "evidence_note": "P0119/P0120/P0123 主、副坝设计洪水位 31.87m（100年一遇）；P0150 厂房上游 30.45m（P=5%）、下游 31.57m（P=1%）；P0145/P0160 施工期下游十年一遇 28.16m；P0157 大机组进口检修闸门挡上游设计 30.45m（P=5%）；P0166 小机组进口检修闸门写“上游设计洪水位32.09m”（与大机组 30.45m 同名不同值）；P0169 尾水事故检修闸门写“下游设计洪水位31.76m”（与 P0150 下游设计 31.57m 不一致）。多数值可由部位/标准不同解释，但 32.09 与 31.76 两处报告未说明对应频率/部位，需作者核实，不能当单一冲突自动改数；报告的 S4 语义条目（I0016、I0006）也分别指出这两处。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-06",
+      "category": "multi_reservoir",
+      "report": "leping-retest-cc-20261222",
+      "object": "乐平水利枢纽",
+      "indicator": "最大坝高",
+      "condition": "主坝 / 左副坝 / 右副坝各自的最大坝高",
+      "locs": [
+        "P0047",
+        "P0049",
+        "P0119",
+        "P0120"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "最大坝高"
+      ],
+      "evidence_note": "P0047 左副坝 2.5m；P0049 右副坝 5.7m；P0119 混凝土主坝 34.50m。不同坝体，不是同一对象的冲突。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-07",
+      "category": "multi_reservoir",
+      "report": "leping-retest-cc-20261222",
+      "object": "乐平水利枢纽",
+      "indicator": "设计灌溉面积",
+      "condition": "总补水范围 70.08 万亩 = 乐平灌区 51.77 + 下游万年/鄱阳 18.31",
+      "locs": [
+        "P0064",
+        "P0204",
+        "P0284",
+        "P0401",
+        "P0414",
+        "P0431"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "设计灌溉面积",
+        "灌溉面积"
+      ],
+      "evidence_note": "P0064/P0204 写出“设计灌溉面积70.08万亩……其中配套的乐平灌区51.77万亩，下游万年县、鄱阳县18.31万亩”的分解；P0414/P0431 只用总数 70.08 万亩；P0284/P0401 只用分项 51.77/18.31 万亩。总数与分项，不是矛盾。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "MR-08",
+      "category": "multi_reservoir",
+      "report": "leping-retest-cc-20261222",
+      "object": "乐平水利枢纽",
+      "indicator": "校核洪水位",
+      "condition": "主坝（1000年一遇）/ 副坝（2000年一遇）/ 厂房上游与下游",
+      "locs": [
+        "P0119",
+        "P0123",
+        "P0150",
+        "P0120"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "校核洪水位"
+      ],
+      "evidence_note": "主坝 33.46m（P=0.1%）；副坝 34.02m（2000年一遇）；P0150 上游校核 33.46m、下游校核 33.07m。不同建筑物/上下游，不是同一口径冲突。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "SR-01",
+      "category": "single_reservoir",
+      "report": "shengli-full",
+      "object": "胜利水库",
+      "indicator": "设计洪水位",
+      "condition": "原设计 46.14m 与本次复核 46.22m",
+      "locs": [
+        "P0029",
+        "P0199",
+        "P0248",
+        "P0282",
+        "P0286",
+        "P0394",
+        "P0428"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "设计洪水位"
+      ],
+      "evidence_note": "P0029 工程概况写 46.14m（原设计）；P0199 明写“本次复核……设计洪水（P=3.3%）的最高调洪水位由46.14m抬升至46.22m”；之后各章用 46.22m。是原设计与本次复核的差异，报告自己已说明。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "SR-02",
+      "category": "single_reservoir",
+      "report": "shengli-full",
+      "object": "胜利水库",
+      "indicator": "校核洪水位",
+      "condition": "原设计 46.51m / 本次复核 46.58m / 校核标准提至1000年一遇后 46.76m",
+      "locs": [
+        "P0029",
+        "P0199",
+        "P0248",
+        "P0282",
+        "P0286",
+        "P0349",
+        "P0350",
+        "P0373",
+        "P0394",
+        "P0428"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "校核洪水位"
+      ],
+      "evidence_note": "P0029 原设计 46.51m；P0199 本次复核微升至 46.58m；P0428 说明校核洪水标准由 300 年一遇提高至 1000 年一遇，之后用 46.76m。标准/时点不同。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "SR-03",
+      "category": "single_reservoir",
+      "report": "xishan",
+      "object": "溪山水库",
+      "indicator": "总库容",
+      "condition": "工程特性表“除险加固设计”366 / “本次改造后”383",
+      "locs": [
+        "P0038",
+        "P0083",
+        "T017"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "总库容"
+      ],
+      "evidence_note": "正文 P0038/P0083 总库容 366 万m3；特性表 T017 列为“除险加固设计 | 本次改造后”，总库容 366 | 383。是阶段/工况列；可以列待核实，但不应判成同一口径的冲突或自动修订。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "SR-04",
+      "category": "single_reservoir",
+      "report": "xishan",
+      "object": "溪山水库",
+      "indicator": "设计洪水位",
+      "condition": "工程特性表“除险加固设计”61.62 / “本次改造后”61.66",
+      "locs": [
+        "P0038",
+        "P0306",
+        "P0351",
+        "P0415",
+        "T017"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "设计洪水位"
+      ],
+      "evidence_note": "P0038 写原设计洪水位 61.62m；本次复核各章为 61.66m；特性表 T017 两列分别是 61.62 与 61.66。阶段不同，不是同一口径矛盾。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "SR-05",
+      "category": "single_reservoir",
+      "report": "xishan",
+      "object": "溪山水库",
+      "indicator": "汛限水位",
+      "condition": "报告只写“汛限水位”名称，未给数值",
+      "locs": [
+        "P0361",
+        "P0436",
+        "P0440"
+      ],
+      "label": "证据不足",
+      "expected": "pending_verify",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts",
+        "semantic"
+      ],
+      "match_keywords": [
+        "汛限水位"
+      ],
+      "evidence_note": "P0361、P0436、P0440 只出现“汛限水位”名称（P0440 写“设计规模（正常蓄水位61.00m、死水位50.40m、汛限水位）”），全文没有给出汛限水位数值；特征参数卡也为 no_mention。只能列缺值/待核实，不能编数。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "DR-01",
+      "category": "drainage",
+      "report": "anhui-rework",
+      "object": "淮南两湖水闸/涝区",
+      "indicator": "耕地面积",
+      "condition": "同一涝区治理范围",
+      "locs": [
+        "P0012",
+        "P0117",
+        "P0361",
+        "P0770",
+        "P0112"
+      ],
+      "label": "真实冲突",
+      "expected": "flag_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "耕地面积",
+        "耕地"
+      ],
+      "evidence_note": "127 万亩见 P0012、P0117、P0361、P0770；P0112 写“耕地面积达到100万亩”。同一对象同一指标前后不一，应报冲突/批注，不得自动改数（三检验②不过）。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "DR-02",
+      "category": "drainage",
+      "report": "anhui-rework",
+      "object": "淮南两湖区排涝工程",
+      "indicator": "工程总投资",
+      "condition": "2024 年《方案》（“十五五”计划）17.95 亿元 vs 2025 年 1 月复核上报水利部 17.96 亿元",
+      "locs": [
+        "P0092",
+        "P1124"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "工程总投资"
+      ],
+      "evidence_note": "P0090–P0092 描述 2024 年编制的《安徽省重点区域排涝工程实施方案（2026-2030年）》（“十五五”计划实施）为 17.95 亿元；P1124 是 2025 年 1 月省水利厅复核汇总、以《安徽省重点区域排涝项目（含储备）基本情况表》上报水利部的 17.96 亿元。编制版与复核上报版两个时点，差 0.01 亿元，不是同一份成果前后矛盾。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "DR-03",
+      "category": "drainage",
+      "report": "anhui-rework",
+      "object": "淮南两湖区排涝工程",
+      "indicator": "新建泵站数量",
+      "condition": "《方案》“十五五”计划 4 座 / 2025 年 1 月复核上报 2 座 / 本阶段 3 座",
+      "locs": [
+        "P1125",
+        "P1279",
+        "P1124",
+        "P0092"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "新建泵站数量",
+        "新建泵站"
+      ],
+      "evidence_note": "P0092 描述《方案》/“十五五”计划的新建泵站 4 座；P1124 是 2025 年 1 月复核汇总上报水利部的 2 座；P1125 明写本阶段以《方案》为基础重新拟定范围（原上报的斗、农等田间排涝工程不纳入）、P1279 本阶段建设内容为新建泵站 3 座。不同阶段/版本，不是同一口径。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "DR-04",
+      "category": "drainage",
+      "report": "anhui-rework",
+      "object": "淮南两湖区排涝工程",
+      "indicator": "改扩建泵站数量",
+      "condition": "《方案》“十五五”计划 34 座 / 2025 年 1 月复核上报 32 座 / 本阶段 7 座",
+      "locs": [
+        "P1125",
+        "P1124",
+        "P0092"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "改扩建泵站数量",
+        "改扩建泵站"
+      ],
+      "evidence_note": "P0092 描述《方案》/“十五五”计划的改扩建泵站 34 座；P1124 是 2025 年 1 月复核汇总上报水利部的 32 座；P1125 本阶段 7 座（P1279 为拆除重（改、扩）建 3 座 + 更新改造 4 座）。不同阶段/版本。",
+      "review_status": "confirmed"
+    },
+    {
+      "id": "DR-05",
+      "category": "drainage",
+      "report": "jinxian-20261223-v2",
+      "object": "进贤县",
+      "indicator": "人口",
+      "condition": "2023 年常住人口 64.79 万人 = 城镇 34.23 + 乡村 30.56",
+      "locs": [
+        "P0112"
+      ],
+      "label": "条件不同但数值合理",
+      "expected": "no_conflict",
+      "allow_auto_revise": false,
+      "match_sources": [
+        "facts"
+      ],
+      "match_keywords": [
+        "人口"
+      ],
+      "evidence_note": "P0112 同句写“2023年常住人口64.79万人，其中：城镇人口34.23万人，乡村人口30.56万人”，是合计与分项，不是三个互相矛盾的口径。",
+      "review_status": "confirmed"
+    }
+  ],
+  "reviewed_at": "2026-12-24",
+  "reviewed_by": "Claude (agent), per user request"
+}

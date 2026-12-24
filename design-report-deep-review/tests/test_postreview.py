@@ -368,14 +368,35 @@ class ReservoirObjectScopeTests(unittest.TestCase):
         self.assertEqual(sorted(x["loc"] for x in m2), ["P0002", "P0004"])
         self.assertNotIn(339.5, [x["nvalue"] for x in m2])
 
-    def test_area_absent_from_doc_keeps_legacy_behaviour(self):
-        # 默认“两湖”在报告里没出现：不过滤，旧单水库口径不变
-        self.assertEqual(len(self.mentions("总库容", "两湖")), 3)
+    def test_area_absent_in_multi_object_report_does_not_pool(self):
+        # 2026-12-24 起口径变了（优化方案 §3.2）：--area 没命中、报告里又有多个对象时，不再放宽过滤——
+        # 旧口径是把三座水库的总库容全池进同一张卡、造出假冲突。现在全部转待核实、不进事实卡，并提示实际候选对象。
         spec = facts_mod.load_spec("reservoir")
         spec["_area"] = "两湖"
-        facts, conflicts = facts_mod.build_facts(
-            facts_mod.extract_mentions(self.doc(self.PARAS), spec), spec)
-        self.assertTrue(conflicts)
+        m = facts_mod.extract_mentions(self.doc(self.PARAS), spec)
+        self.assertEqual(m["总库容"], [])
+        facts, conflicts = facts_mod.build_facts(m, spec)
+        self.assertEqual(conflicts, [])
+        att = spec["_attribution"]
+        self.assertEqual(att["mode"], "unbound")
+        self.assertIn("总库容", att["affected_fields"])
+        self.assertTrue({"七星水库", "条铺水库", "军潭水库"} <= set(att["other_objects"]), att["other_objects"])
+        self.assertIn("两湖", att["notice"])
+        self.assertEqual({f["key"]: f for f in facts}["总库容"]["pending_count"], 3)
+
+    def test_area_absent_in_single_object_report_keeps_legacy_behaviour(self):
+        # 默认“两湖”在单水库报告里没出现：按报告里唯一的那个对象归属，旧单水库口径不变（并提示改用 --area）
+        paras = [("溪山水库位于临川区，总库容366万m3，正常蓄水位61.0m。", ""),
+                 ("按总库容366万m3复核，正常蓄水位61.00m。", "")]
+        m = self.mentions("总库容", "两湖", paras)
+        self.assertEqual([x["nvalue"] for x in m], [366.0, 366.0])
+        spec = facts_mod.load_spec("reservoir")
+        spec["_area"] = "两湖"
+        facts_mod.extract_mentions(self.doc(paras), spec)
+        att = spec["_attribution"]
+        self.assertEqual(att["mode"], "single_object")
+        self.assertIn("溪山水库", att["notice"])
+        self.assertEqual(att["pending"], [])
 
     def test_catchment_area_aliases(self):
         paras = [

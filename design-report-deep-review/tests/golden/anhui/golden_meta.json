@@ -8,7 +8,8 @@
  "refreeze_log": [
   "2026-10-01 v1.4.0：切片重冻结——内嵌 requirements 字段（其余内容与旧冻结版一致）",
   "2026-10-01 det 召回修复后重冻结：std_001/std_004 新扫描在本文档零命中，判定不变（std_001 符合、std_004 符合、std_003 不符合/12、gram_007 部分符合/2）；4 条 det 直出条目结论文本刷新，issues_total 不变（236）",
-  "2026-12-19 返工 P1.2 深度快照重冻结：fact_fields 扩为 23 张（新增项目身份层 5 字段：工程名称/位置/流域/河流/参证站；水文成果层 6 字段：重现期标准/设计洪峰/设计洪量/径流深/排涝模数/设计水位）；旧 12 张事实卡的 key/value/unit/status/mentions 逐项不变，calc 43 条逐项不变。deep_snapshot.json 随本次合法扩层更新；旧 42 条 findings_golden.json（236 条）未改。"
+  "2026-12-19 返工 P1.2 深度快照重冻结：fact_fields 扩为 23 张（新增项目身份层 5 字段：工程名称/位置/流域/河流/参证站；水文成果层 6 字段：重现期标准/设计洪峰/设计洪量/径流深/排涝模数/设计水位）；旧 12 张事实卡的 key/value/unit/status/mentions 逐项不变，calc 43 条逐项不变。deep_snapshot.json 随本次合法扩层更新；旧 42 条 findings_golden.json（236 条）未改。",
+  "2026-12-24 7 个确定性产物重冻结（优化方案 §2.1 集成套件发现）：tables.json、captions.json、citations.json、det_table.json、det_numbers.json、det_suspects.json、_slices/groupB.json。原因：12-23 提交 377aeea 有意把 Word 的 vertAlign 上/下标格式换算为 Unicode 上/下标字符（如 km2→km²、m3→m³）；旧冻结产出于该提交前生成。逐字段比对确认：7 个文件合计 280 处字符串差异全部是上/下标字符换算（185+2+19+6+39+10+19），还原为 ASCII 后与旧冻结完全相等，结构、条目数、数字与判定均未变。用当前代码全新重跑安徽（_run/_benchmark/anhui，--packages core,hydro --area 两湖）取这 7 个文件替换；其余 7 个已登记豁免文件（fulltext.md、numbers.json、det_citations.json、groupA1/A2/C/D）未动；deep_snapshot.json 与 findings_golden.json 未改。"
  ],
  "verify_log": [
   "2026-12-19 事实卡限定词补全（q 组）、约数识别（approx/approx_only）、作用域 {area} 参数化、near_exclude 后复核：安徽 23 张卡 key/value/unit/status/mentions 与 calc 43 条逐项不变，门禁 9 项 PASS；deep_snapshot.json 未改，未重冻结。4 条数字修订候选仍全部降级为批注。",
