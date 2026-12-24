@@ -143,6 +143,9 @@ python -X utf8 scripts/run.py "D:\Claude Code\报告智能检查skill\安徽两�
 
 ## 5. 新增单元/集成自测 `tests/test_rework.py`（13 项）
 
+> 2026-12-24 起本节是历史记录：`tests/test_rework.py` 里读历史运行目录的断言已迁到显式运行的集成套件
+> `tests/integration_real.py`，默认套件改用合成小文档。现行跑法、迁移对照表与结果见 [第 9 节](#9-2026-12-24-测试拆分默认单测脱离历史目录优化方案-21)。
+
 ```powershell
 python -X utf8 tests/test_rework.py -v
 # 退出码 0：Ran 13 tests，OK（日志 _run/selftest_rework_unit.txt）
@@ -202,3 +205,51 @@ PASS
 - 不自动调用 LLM：S4/S5/S6 只有任务书/候选回收协议；未执行任务书不得说语义审查完成。`--polish yes` 在没有外部 pass 文件时走确定性 lint（`pass_engine=lint_auto_fix_deterministic`），不是两遍语义改写。
 - 7 项/8 项门禁证明引文可定位、旧问题不丢、数字无误改、快照一致、事实/计算可追溯；不等于事实抽取准确率/计算误报率经过人工标注评估（没有 precision/recall）。没有为招回更多数字而放宽三检验；安徽自动数字修订 0 条是预期。
 - 未改两个旧 skill 的任何文件；运行产物写在本项目 `_run/`；正常 `run.py` 只读取 `tests/golden/`。本次唯一一次 golden 更新是 P1.2 扩层后的快照重冻结，已在 `golden_meta.json` 的 `refreeze_log` 显式记录；维护命令写 `_run/` 副本不改 golden。
+
+## 9. 2026-12-24 测试拆分：默认单测脱离历史目录（优化方案 §2.1）
+
+**问题**。`tests/test_rework.py` 原先直接读 `_run/anhui-rework`、`_run/qixing-rework` 两个历史运行目录。在全新检出、没有 `_run` 的机器上，默认单测 `python -X utf8 -m unittest discover -s tests -p "test_*.py"` 报 162 项、5 个错误，全部是文件缺失（其中一处发生在 `NumericGuardTests.setUpClass`，不能据此推算通过数），分不清是环境缺件还是逻辑回退。
+
+**改法**。默认单测只依赖仓库内的小样本（`tests/fixtures`）与临时目录（`_run/_selftest/`，自建、可随时删除）；必须用真实源稿的断言移到显式运行的集成套件 `tests/integration_real.py`，断言逐条原样迁入。没有用空文件、统一跳过或改写金标准来消除错误。
+
+### 9.1 怎么跑
+
+```powershell
+python -X utf8 -m unittest discover -s tests -p "test_*.py"     # 默认单测：任何机器都能跑，不读历史运行目录
+python -X utf8 tests/integration_real.py --list                 # 只列集成用例
+python -X utf8 tests/integration_real.py --anhui-docx "<安徽源docx>" --qixing-docx "<七星源docx>"
+python -X utf8 tests/integration_real.py --require-all          # 完整验收：缺源稿或不通过都返回非零
+python -X utf8 tests/shanxu_product_regression.py               # 山许：只有冻结产物，仅产物级（原样保留）
+```
+
+- 集成套件的源稿路径也可用环境变量 `DRDR_ANHUI_DOCX` / `DRDR_QIXING_DOCX` 给出；都不给时按默认位置查找并在输出里写明来源。
+- 集成套件每次先检查源稿在不在，再在独立目录 `_run/_integration/<样例>` 重跑流水线，只断言本轮结果；只清理带 `.integration-scratch` 标记的、自己建的目录，不读写任何历史运行目录；源稿只读，不改金标准。
+- 缺件时列出缺失路径，对应用例逐条报“未验证”（不算通过、也不算跳过），默认退出码 0；加 `--require-all` 返回 2。任一用例失败或出错返回 1。
+
+### 9.2 迁移对照（迁移前的断言一条不丢）
+
+| 迁移前的用例（`tests/test_rework.py`） | 缺失输入 | 现在的位置 | 默认套件里的替代覆盖 |
+|---|---|---|---|
+| `FactCandidateTests.test_model_candidate_rescan_accepts_only_verbatim_quote_and_does_not_double_count` | 安徽 `extract/doc.json`、`facts.json` | 集成套件（原断言） | 合成两段小文档，同口径断言：`accepted=[T,F,T]`、`appended` 全 False、原因 `confirmed_already_present / quote_not_found / confirmed_already_present`、pass 标记、23 张卡、提及数不增、不混入 `model_candidate_confirmed`。另加 `loc_not_found / value_not_in_quote / unknown_field` 三种拒收 |
+| `SplitChaptersTests.test_anhui_blocks_cover_and_respect_limits` | 安徽 `extract/doc.json` | 集成套件（原断言；安徽 1650 段/98 表规模） | 合成文档：超过 400 段的章按段落边界硬切、段落少但字节超限的章按字节上限切、从首段到末段每段恰好落一块、表随锚点归块、孤儿表不归任何块、两个上限都满足；另加小文档按标题顺序两块 |
+| `NumericGuardTests` 4 条（四条候选降级、I0237 仅 ② 不过、门禁独立复算与强改被拦、gate 七项） | 安徽 `issues.json`、`extract/doc.json`、`numeric_guard_report.json`、`gate/gate_report.json` | 集成套件（原断言；安徽四条候选 I0237/I0241/I0242/I0243 单独保留） | 合成可判定的数字候选：三检验全过保留 revise 且门禁复算放行；原值在别处残留 → ③ 不过降级批注并给三种修法；复算值无同值佐证 → ① 判不了唯一；事实多数派无区间来源 → ② 不过降级（I0237 的同口径）；强改回 revise 被门禁拦下，连自报通过的护栏结果一并篡改也拦 |
+| `PolishIntegrationTests.test_polish_revisions_and_comments_are_verified_in_docx` | 安徽 `writeback/verify_report.json` | 集成套件（原断言） | 无替代：必须真实写回 docx 才能验证 |
+| `QixingRunTests.test_qixing_rework_gate_passed` | 七星 `gate/gate_report.json`、`run_config.json` | 集成套件（原断言） | 无替代：第二份真实报告的可跑性 |
+
+`FormulaLibTests`（3 条）、`SemanticCollectorTests`（2 条）、`FactCandidateTests.test_two_pass_union_adds_new_evidence_once` 原样未动。
+新增守卫 `tests/test_suite_isolation.py`（2 条）：默认套件里出现 `_run/<非 _selftest>` 的路径即失败；默认套件不得 import 集成套件。
+
+### 9.3 本轮结果（拆分刚完成、尚未改 `run.py` 时；HEAD `899e58e`）
+
+| 验证 | 结果 |
+|---|---|
+| 全新目录（导出工作区、不含 `_run`）连续两次默认单测 | **169 项 OK / 169 项 OK**；运行后 `_run/` 下只有自建的 `_selftest/` |
+| 本机默认单测 | **169 项 OK** |
+| 集成套件（真实源稿，独立目录） | **9 条 = 通过 7 + 失败 1 + 错误 1**：安徽 7 条原断言里 6 条通过，七星 1 条通过 |
+| 山许产物级回归 | **退出 0，PASS**（`det_citations` diff=3、`groupD` diff=4、已登记序号偏移 7 处，与第 6 节记录一致） |
+
+**集成套件抓到的既有问题（不是拆分引入的）**。安徽 `test_gate_report_has_all_seven_checks` 失败（“安徽门禁应 PASS”），流水线退出码 1：门禁的 `artifacts`（确定性产物/切片回归）有 7 个比对文件与冻结金标准不一致——`tables.json`、`captions.json`、`citations.json`、`det_table.json`、`det_numbers.json`、`det_suspects.json`、`_slices/groupB.json`。其余门禁项都 PASS（四条数字候选、引文 243 条、事实卡 23 张、计算 43 条、旧问题 236 条保留）。
+
+原因已核实到字符级：这 7 个文件在历史运行 `_run/anhui-rework`（12-21）、`_run/anhui-deep-rework`（12-19）里与金标准完全一致；把两侧的 Unicode 上标字符（`²`、`³`）还原成 ASCII 后，本轮产物与金标准**完全相等**。差异全部来自 12-23 提交 `377aeea` 有意引入的“Word 上标格式（vertAlign）→ Unicode 上标字符”（`scripts/extract/lib_docx.py`），条目数与判定都没变。那次改动之后没有在全新目录重跑过安徽，旧目录里的门禁报告是改动前的，所以一直没暴露——这正是“默认单测读历史目录”的代价。
+
+处置：按规则**没有**为过门刷新金标准，也没有自行登记豁免。它需要维护者二选一：评审后重冻结这 7 个产物，或把它们登记为预期变更。在此之前，安徽全新目录重跑的门禁会因 `artifacts` 一项 FAIL 而退出码 1；不能据此宣称“安徽门禁 7/7 PASS”。

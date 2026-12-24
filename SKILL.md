@@ -231,8 +231,11 @@ python -X utf8 scripts/quality_gate.py --run _run/qixing-rework
 python tests/regression_check.py findings _run/anhui-rework --golden tests/golden/anhui
 python tests/regression_check.py artifacts _run/anhui-rework/extract --golden tests/golden/anhui --allow fulltext.md,numbers.json,det_citations.json,groupA1,groupA2,groupC,groupD
 python tests/shanxu_product_regression.py
-python -X utf8 tests/test_rework.py -v    # 14 项：guard/公式/回收/切章/候选去重/润色验证
-python -X utf8 -m unittest discover -s tests -p "test_*.py"    # 129 项：test_fixes 28 + test_rework 14 + test_postreview 20 + test_open 40 + test_fact_review 11 + test_squad 16
+python -X utf8 -m unittest discover -s tests -p "test_*.py"    # 默认单测：只用仓库内小样本与临时目录，不读历史运行目录，任何机器都能跑
+python -X utf8 tests/integration_real.py --list               # 真实源稿集成套件（显式运行）：只列用例
+python -X utf8 tests/integration_real.py --anhui-docx "<安徽源docx>" --qixing-docx "<七星源docx>" [--require-all]
+#   集成套件在独立目录 _run/_integration/ 重跑流水线后断言；缺源稿时逐条报“未验证”（--require-all 时返回非零）
+python tests/shanxu_product_regression.py                      # 山许：只有冻结产物，仅产物级回归（不是全链路）
 
 # 仅显式维护快照（评审 diff 后）
 python scripts/quality_gate.py --run _run/anhui-rework --golden tests/golden/anhui `

@@ -59,7 +59,7 @@ class StartupConfirmGuardTests(unittest.TestCase):
 
     def test_checklist_lists_every_item_with_defaults(self):
         run = self.cli
-        text = run.startup_checklist(Path("R.docx"), Path("_run/x"), _args(), ["core", "hydro"])
+        text = run.startup_checklist(Path("R.docx"), Path("<out>/x"), _args(), ["core", "hydro"])
         for needle in ("[待确认]", "--mode", "--polish", "--strong-articles", "--packages",
                        "--open-tier", "默认", "fast", "deep"):
             self.assertIn(needle, text, needle)
