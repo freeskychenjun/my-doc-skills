@@ -23,6 +23,8 @@ SRC_LABEL = {
     "calc": "计算复核",
     "semantic": "语义复核",
     "open": "开放审查",
+    "table_arith": "表内算术复算",
+    "unit_consistency": "单位一致性检查",
 }
 FIX_LABEL = {
     "comment": "保留原文，请作者核实修改",

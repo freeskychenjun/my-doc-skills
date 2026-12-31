@@ -592,7 +592,12 @@ class DisposeTests(unittest.TestCase):
         rec, _ = H._check_disposition({**base, "edits": [{"loc": "P0009", "before": "16.5m", "after": "16.8m", "why_new": "表号依次顺延出来的新号"}]}, {"O0001"})
         self.assertEqual((rec["disposition"], rec["edits"][0]["why_new"]), ("fix", "表号依次顺延出来的新号"))
         self.assertNotIn("corroboration", rec["edits"][0])
-        self.assertIn("报告内没有同值", s8_host.disposition_text(rec)[1])
+        self.assertIn("报告内没有同值", s8_host.disposition_internal_text(rec)[1])
+        public = s8_host.disposition_text(rec)[1]
+        self.assertEqual(public, "改为：P0009「16.5m」→「16.8m」；另需处理：改完后补一列各方案对比")
+        self.assertNotIn("依据", public)
+        self.assertNotIn("同值", public)
+        self.assertNotIn("定论者", public)
         self.assertTrue(s8_host.disposition_text(rec)[1].endswith("；另需处理：改完后补一列各方案对比"))
         rec, _ = H._check_disposition({**base, "edits": [{"loc": "P0009", "before": "16.5m", "after": "16.8m"}]}, {"O0001"})
         self.assertEqual(rec["disposition"], "verify")
@@ -750,10 +755,14 @@ class DisposeTests(unittest.TestCase):
         self.assertEqual(sorted(opn), ["O0001", "O0002", "O0004", "O0005", "O0006"])   # 并入的、认定不成立的不入单
         self.assertEqual({it["fix"] for it in opn.values()}, {"comment"})             # 数字也只批注，不自动改
         self.assertTrue(opn["O0001"]["suggest"].startswith("改为：P0004「Ⅳ别」→「Ⅳ等」"))
-        self.assertIn("带单位的同值", opn["O0002"]["suggest"])
+        self.assertEqual(opn["O0002"]["suggest"], "改为：P0009「16.5m」→「16.2m」")
+        self.assertNotIn("带单位的同值", opn["O0002"]["suggest"])       # 依据留在后台定论，不进公开建议
+        self.assertNotIn("依据", opn["O0002"]["suggest"])
         self.assertTrue(opn["O0004"]["suggest"].startswith("需进一步核实：改法的新数值在报告别处找不到同值"))
         self.assertTrue(opn["O0005"]["suggest"].startswith("需补充：调洪起调水位的取值依据"))
-        self.assertIn("去哪核实：调洪演算成果", opn["O0006"]["suggest"])
+        self.assertEqual(opn["O0006"]["suggest"], "需进一步核实：该值来自哪次调洪演算；核实后：补出演算过程")
+        for internal in ("去哪核实", "报告内定不了", "调洪演算成果"):
+            self.assertNotIn(internal, opn["O0006"]["suggest"])
         subprocess.run([sys.executable, "-X", "utf8", str(ROOT / "scripts/report/build_report.py"), "--run", str(self.rundir)],
                        capture_output=True, text=True, encoding="utf-8")
         md = (self.rundir / "校审报告.md").read_text(encoding="utf-8")
@@ -953,6 +962,10 @@ class FastTierTests(unittest.TestCase):
         H.writeback(kept)                                   # 候选回收之后再写回：按 candidate_key 对回，挂作补充
         self.assertEqual([it["id"] for it in load(rundir / "issues.json") if it.get("open_supplements")],
                          ["I0002"])
+        sup = [it for it in load(rundir / "issues.json") if it["id"] == "I0002"][0]["open_supplements"][0]["statement"]
+        self.assertEqual(sup, "P0002 的总库容与特性表口径不一致 需进一步核实：核实以哪个口径为准；核实后：统一后注明口径")
+        for internal in ("去哪核实", "对照特性表", "报告内定不了", "两处口径不同"):
+            self.assertNotIn(internal, sup)
 
     def test_fast_dup_does_not_swallow_distinct_or_rejected_s4(self):
         # 2026大纲实测回归：速审档不再纯靠 loc 交集判重——

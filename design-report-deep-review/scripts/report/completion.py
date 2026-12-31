@@ -38,9 +38,9 @@ DELIVERABLE, PARTIAL, BLOCKED = "deliverable", "partial", "blocked"
 VERDICT_LABEL = {DELIVERABLE: "可交付", PARTIAL: "阶段性结果", BLOCKED: "阻止正式交付"}
 VERDICT_CLS = {DELIVERABLE: "ok", PARTIAL: "warn", BLOCKED: "bad"}
 STATE_LABEL = {"done": "已完成", "partial": "部分完成", "pending": "未完成", "running": "进行中",
-               "failed": "有失败", "skipped": "已跳过", "na": "N/A", "off": "未启用"}
+               "failed": "有失败", "skipped": "已跳过", "na": "N/A", "off": "未启用", "limited": "证据受限"}
 STATE_CLS = {"done": "ok", "partial": "warn", "pending": "warn", "running": "acc",
-             "failed": "bad", "skipped": "bad", "na": "muted", "off": "muted"}
+             "failed": "bad", "skipped": "bad", "na": "muted", "off": "muted", "limited": "muted"}
 STAGE_NAMES = {
     "deterministic": "确定性阶段（抽取 / 证据 / 事实卡 / 计算复核 / 问题单）",
     "s4": "S4 整章深度审查",
@@ -137,6 +137,30 @@ def _candidates_in(run: Path, tasks: dict) -> int:
     return n
 
 
+def _calc_evidence_limits(run: Path) -> list:
+    """本轮确定性计算复核是否全部“因句内证据不足按规则跳过”。
+
+    只有 calc_checks.json 非空、每一条状态都是 skip/na 且写明原因时才成立。
+    这类阶段不是“还有任务没交”：同一句里缺输入/口径无法唯一配对，规则已排除自动复算，
+    结论标“证据受限”，不计未完成、不要求重跑。
+    """
+    checks = _load(run / "calc_checks.json", []) or []
+    if not isinstance(checks, list) or not checks:
+        return []
+    out = []
+    for c in checks:
+        if not isinstance(c, dict) or str(c.get("status") or "").strip().lower() not in ("skip", "na"):
+            return []
+        reason = str(c.get("reason") or c.get("note") or "").strip()
+        if not reason:
+            return []
+        out.append({"id": str(c.get("id") or ""), "rule": str(c.get("rule") or ""),
+                    "rule_name": str(c.get("rule_name") or c.get("rule") or "计算复核"),
+                    "loc": c.get("loc") or [], "status": str(c.get("status") or "").strip().lower(),
+                    "reason": reason})
+    return out
+
+
 def inventory(run: Path, index: dict, board: dict | None) -> dict:
     """任务清单的并集：任务书索引 + 派单板账本 + tasks/out 里实际的产出文件（手工执行的任务书也计入）。
     每项带 ok（输出有效）与 state（派单板状态，不在板上的为 None）。"""
@@ -184,7 +208,7 @@ def inventory(run: Path, index: dict, board: dict | None) -> dict:
 def _stage(key, state, items=None, note="", action="", total=None, done=None):
     """一个阶段的结果。续跑动作只在还没完成时才有意义（已完成 / N/A / 未启用的不给）。"""
     items = items or []
-    if state in ("done", "na", "off"):
+    if state in ("done", "na", "off", "limited"):
         action = ""
     failed = [{"id": t["id"], "note": t.get("note") or t.get("why") or ""} for t in items
               if not t["ok"] and t.get("state") in ("failed", "dead")]
@@ -271,10 +295,16 @@ def collect(run) -> dict:
     if s4["state"] == "done":
         s4["note"] = "候选 %d 条" % _candidates_in(run, tasks)
     stages.append(s4)
+    calc_limits = _calc_evidence_limits(run) if cfg.get("packages") is None or "hydro" in (cfg.get("packages") or []) else []
     for k in ("s4_facts", "s4_calc"):
         st = _from_items(k, items_of(k), "na",
                          empty_note={"s4_facts": "本轮没有事实卡冲突，未生成复核任务书",
                                      "s4_calc": "本轮没有待复核的计算命题"}[k], action=_run_actions(k))
+        if k == "s4_calc" and calc_limits and st["state"] in ("partial", "pending", "na"):
+            reason_txt = "；".join(f"{x['id']} {x['rule_name']}：{x['reason']}" for x in calc_limits)
+            st = _stage("s4_calc", "limited", total=len(calc_limits), done=0,
+                        note=f"{len(calc_limits)} 条计算命题均无法自动复算（{reason_txt}）；列为证据限制，不要求重跑")
+            st["evidence"] = calc_limits
         stages.append(st)
     strong = items_of("s4_strong")
     if not cfg.get("strong_articles") and not strong:
@@ -475,7 +505,7 @@ def collect(run) -> dict:
         verdict = BLOCKED
     elif wb_state == "skipped":
         verdict = BLOCKED
-    elif all(s["state"] in ("done", "na", "off") for s in ordered):
+    elif all(s["state"] in ("done", "na", "off", "limited") for s in ordered):
         verdict = DELIVERABLE
     else:
         verdict = PARTIAL
@@ -504,6 +534,7 @@ def collect(run) -> dict:
                    "n_a": len(by_key["gate"].get("na") or [])},
         "scope": {
             "executed": [s["name"] for s in ordered if s["state"] == "done"],
+            "evidence_limited": [s["name"] for s in ordered if s["state"] == "limited"],
             "not_enabled": [s["name"] for s in ordered if s["state"] == "off"],
             "n_a": [f"{s['name']}：{s['note']}" for s in ordered if s["state"] == "na"],
         },
@@ -541,7 +572,10 @@ def summary_text(stages, verdict, reasons) -> str:
         s = by.get(k)
         if s is None or s["state"] in ("na", "done"):
             continue
-        bits.append(f"{label}完成 {s['done']}/{s['total']}" if s["total"] else f"{label}任务书未生成")
+        if s["state"] == "limited":
+            bits.append(f"{label}证据受限（{s['total']} 条命题均无法自动复算，原因已列）")
+        else:
+            bits.append(f"{label}完成 {s['done']}/{s['total']}" if s["total"] else f"{label}任务书未生成")
     s = by.get("s4_strong")
     if s is not None:
         if s["state"] == "off":
@@ -620,6 +654,12 @@ def evidence_limits(run: Path, cfg: dict, gate, by_key: dict, osum: dict | None 
         out.append("逐段润色结论来自模型改写，须经作者确认")
     for x in (by_key.get("gate") or {}).get("na") or []:
         out.append(f"门禁 {x} 为 N/A，不算通过")
+    calc = by_key.get("s4_calc") or {}
+    if calc.get("state") == "limited":
+        ev = calc.get("evidence") or []
+        detail = "；".join(f"{x.get('id', '')}（{x.get('rule_name', '计算复核')}）：{x.get('reason', '')}" for x in ev)
+        out.append(f"计算命题复核证据受限：{len(ev)} 条均因同一句内输入缺失或口径无法唯一配对，规则已排除自动复算"
+                   f"（{detail}）；已列待复核命题 calc/pending_propositions.json，不是任务未完成，不要求重跑")
     if cfg.get("open") and not cfg.get("open_writeback"):
         out.append("开放发现只进报告，没有写入 Word 批注（--open-writeback no）")
     if not (run / "tasks" / "squad" / "board.json").is_file() and (run / "tasks" / "index.json").is_file():
@@ -669,6 +709,8 @@ def render_markdown(c: dict) -> str:
     lines.append("")
     if c["scope"]["executed"]:
         lines.append("**实际执行范围**：" + "；".join(c["scope"]["executed"]))
+    if c["scope"].get("evidence_limited"):
+        lines.append("**证据受限（不算未完成）**：" + "；".join(c["scope"]["evidence_limited"]))
     if c["scope"]["not_enabled"]:
         lines.append("**未启用**：" + "；".join(c["scope"]["not_enabled"]))
     if c["scope"]["n_a"]:
@@ -700,7 +742,8 @@ def render_html(c: dict) -> str:
     reasons = "".join(f'<li>{esc(x)}</li>' for x in (c.get("reasons") or [])) if c["verdict"] == BLOCKED else ""
     scope = "".join(
         f'<p class="small"><b>{esc(k)}</b>：{esc("；".join(v))}</p>' for k, v in
-        (("实际执行范围", c["scope"]["executed"]), ("未启用", c["scope"]["not_enabled"]), ("N/A", c["scope"]["n_a"])) if v)
+        (("实际执行范围", c["scope"]["executed"]), ("证据受限（不算未完成）", c["scope"].get("evidence_limited") or []),
+         ("未启用", c["scope"]["not_enabled"]), ("N/A", c["scope"]["n_a"])) if v)
     vcls = VERDICT_CLS.get(c["verdict"], "muted")
     return f"""
 <section id="completion">

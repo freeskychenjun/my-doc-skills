@@ -445,6 +445,33 @@ class FullCompletionTests(Base):
         self.assertIn("深度语义问题 3 条中 2 条是模型判断（E4），1 条经 S6 查证给出处", lim)
         self.assertIn("低置信补充建议 2 条只列不并、不写批注（其中 1 条未做 S6 查证）", lim)
 
+    def test_uncomputable_calc_propositions_are_evidence_limited_not_incomplete(self):
+        self.full()
+        put(self.run / "calc_checks.json", [{
+            "id": "C0001", "rule": "drainage_modulus", "rule_name": "排涝模数复核", "status": "skip",
+            "loc": ["P0079"], "reason": "同一句出现 2 个排涝模数（保庄圩/农田区分别列值），无法唯一配对"}])
+        c = self.collect()
+        calc = self.stage(c, "s4_calc")
+        self.assertEqual((calc["state"], calc["total"], calc["done"]), ("limited", 1, 0))
+        self.assertEqual(calc["action"], "")                                  # 证据不足，不要求重跑
+        self.assertIn("1 条计算命题均无法自动复算", calc["note"])
+        self.assertEqual(calc["evidence"][0]["rule_name"], "排涝模数复核")
+        self.assertEqual(c["verdict"], completion.DELIVERABLE)                # 其余全交齐即不降级
+        self.assertIn("S4 计算命题复核", c["scope"]["evidence_limited"])
+        self.assertNotIn("S4 计算命题复核", c["scope"]["executed"])
+        self.assertIn("证据受限（不算未完成）", completion.render_markdown(c))
+        self.assertIn("计算命题复核证据受限（1 条命题均无法自动复算", c["summary"])
+        self.assertIn("计算命题复核证据受限：1 条", "；".join(c["limits"]))
+        for text in (completion.render_markdown(c), completion.render_html(c), completion.render_console(c)):
+            self.assertIn("证据受限", text)
+        # 一旦有可算命题未完成（非 skip/na），就不能再归为“证据受限”
+        put(self.run / "calc_checks.json", [{"id": "C0001", "rule": "drainage_modulus", "status": "skip",
+                                             "reason": "无法唯一配对"},
+                                            {"id": "C0002", "rule": "irrigation_balance", "status": "pending"}])
+        c2 = self.collect()
+        self.assertEqual(self.stage(c2, "s4_calc")["state"], "na")
+        self.assertNotIn("计算命题复核证据受限", "；".join(c2["limits"]))
+
 
 class RenderConsistencyTests(Base):
     def test_html_markdown_console_carry_the_same_result(self):

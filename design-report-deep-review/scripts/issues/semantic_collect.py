@@ -47,6 +47,9 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 from doc_text import norm_frag, table_hay
+from evidence.table_arith_merge import merge_into as merge_table_arithmetic
+from evidence.unit_consistency import merge_into as merge_unit_consistency
+from issues.issue_dedup import dedupe_issues
 
 LOC_RE = re.compile(r"(?<![A-Za-z0-9])([PT]\d{2,4})")
 ID_RE = re.compile(r"^I(\d+)$")
@@ -587,7 +590,8 @@ def collect_reviews(out_dir, cands):
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-def _refresh_stats(run, issues, n_accepted, n_suggestions, n_supplements=0):
+def _refresh_stats(run, issues, n_accepted, n_suggestions, n_supplements=0, table_arithmetic=None,
+                   issue_dedup=None, unit_consistency=None):
     """语义回收会追加条目，issues_stats.json 必须跟着刷新（瓦埠湖实测：回收后仍显示 7 条，与 issues.json 的 138 条对不上）。
     只重算计数类字段；legacy_*/fact_*/calc_*/numeric_guard 等过程字段原样保留。"""
     p = run / "issues_stats.json"
@@ -602,6 +606,12 @@ def _refresh_stats(run, issues, n_accepted, n_suggestions, n_supplements=0):
     stats["revise_by_source"] = dict(Counter(str(it.get("source") or "") for it in issues if it.get("fix") == "revise"))
     stats["semantic"] = {"accepted": n_accepted, "suggestions": n_suggestions, "supplements": n_supplements,
                          "refreshed_at": _dt.datetime.now().isoformat(timespec="seconds")}
+    if table_arithmetic is not None:
+        stats["table_arithmetic"] = table_arithmetic
+    if issue_dedup is not None:
+        stats["issue_dedup"] = issue_dedup
+    if unit_consistency is not None:
+        stats["unit_consistency"] = unit_consistency
     dump(p, stats)
 
 
@@ -869,11 +879,24 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
         by_status["accepted"] += 1
 
     new_issues = base + accepted
+    # 语义条目优先；确定性表内算术复算只补语义未覆盖的表（幂等，见 table_arith_merge）
+    table_arith_report = merge_table_arithmetic(run, new_issues)
+    # 确定性单位/数量级检查同样只补语义未覆盖的异常（幂等，见 unit_consistency）
+    unit_report = merge_unit_consistency(run, new_issues)
+    # 第二道问题级同根因归并：候选级去重只在同 loc 且文字近同才触发，同一根因换说法/换申报位置
+    # 会重复占号并各写一条批注。保留证据最充分的主条目，其余原文完整归档在 merged_duplicates。
+    new_issues, dedup_report = dedupe_issues(new_issues)
+    merged_into = {d.get("id"): it.get("id") for it in new_issues for d in (it.get("merged_duplicates") or [])
+                   if d.get("id")}
     dump(run / "issues.json", new_issues)
-    _refresh_stats(run, new_issues, len(accepted), len(suggestions), len(supplements))
+    dump(run / "issue_dedup.json", dedup_report)
+    _refresh_stats(run, new_issues, len(accepted), len(suggestions), len(supplements),
+                   table_arith_report["summary"], dedup_report, unit_report["summary"])
 
     results = []
     for issue, cd in acc_meta:
+        if issue["id"] in merged_into:
+            continue
         results.append({
             "id": issue["id"], "name": issue["req_name"], "verdict": "发现问题（深度语义）",
             "conclusion": issue["detail"],
@@ -912,6 +935,8 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
         "fact_review_files": [g["file"] for g in fact_notes],
         "counts": {"candidates": len(cands), "accepted": len(accepted), "suggestions": len(suggestions),
                    "supplements": len(supplements),
+                   "merged_duplicates": len(merged_into),
+                   "accepted_after_dedup": len(accepted) - sum(1 for a in accepted if a["id"] in merged_into),
                    "replaced_previous_semantic": len(old_sem),
                    "strong_results": sum(len(g["results"]) for g in strong_groups),
                    "fact_review_fields": sum(len(g["fields"]) for g in fact_notes)},
@@ -922,7 +947,7 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
                         for sp in supplements],
         "accepted": [{"id": a["id"], "candidate_key": a["semantic"]["candidate_key"], "loc": a["loc"],
                       "sev": a["sev"], "evi": a["evi"], "s5": a["semantic"]["s5"], "s6": a["semantic"]["s6"]}
-                     for a in accepted],
+                     for a in accepted if a["id"] not in merged_into],
         "notes": [
             "语义候选一律 fix=comment，不自动改字；只有 E1 机械规则（facts/calc 三检验）能产生 fix=revise。",
             "S5 须两遍独立判定一致或经仲裁；单遍判定记 single_pass，留在 suggestions.json。",
@@ -934,6 +959,12 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
             "不进问题单、不写批注。",
         ]
     }
+    report["table_arithmetic"] = table_arith_report["summary"]
+    report["unit_consistency"] = unit_report["summary"]
+    report["issue_dedup"] = dedup_report
+    report["notes"].append(
+        f"问题级去重（fix=comment）：{dedup_report['raw_issues']} → {dedup_report['independent_issues']} 个独立问题，"
+        f"合并 {dedup_report['merged_issues']} 条重复（{dedup_report['merged_groups']} 组）；被并条目的原文与建议保留在主条目 merged_duplicates。")
     if s6_idle:
         report["notes"].append(
             f"注意：S6 查证 {s6_sum['ok']} 条全部判 ok，却没有任何一条给出证据出处（evi/source）——"

@@ -707,6 +707,24 @@ class SquadWatchTests(unittest.TestCase):
         self.assertTrue(r["timed_out"])
         self.assertEqual(r["events"], [])
 
+    def test_watch_default_grace_covers_observed_worker_time_and_scales_by_stage(self):
+        # 实测 S4 worker 正常思考 7–13 分钟无落盘；默认阈值不能再在 5 分钟误报
+        self.assertEqual(squad._stall_minutes({"stage": "S4"}), 15.0)
+        self.assertEqual(squad._stall_minutes({"stage": "S8"}), 20.0)
+        self.assertEqual(squad._stall_minutes({"stage": "S8"}, 5), 5.0)       # 显式 --stall-min 仍可覆盖
+        run = self._claimed("grace")
+        self._age_claim(run, 13)
+        r = squad.watch(run, scope="semantic", timeout=0.18, interval=0.05)
+        self.assertFalse(r["wake"])
+        self.assertTrue(r["timed_out"])
+        self.assertEqual(r["events"], [])
+        self.assertEqual(r["stall_min_by_stage"]["S8"], 20.0)
+        self._age_claim(run, 16)
+        r = squad.watch(run, scope="semantic", timeout=1.0, interval=0.05)
+        self.assertTrue(r["wake"])
+        self.assertEqual(r["reason"], "stalled")
+        self.assertEqual(r["events"][0]["stall_min"], 15.0)
+
     def test_watch_wakes_on_done_marker_but_lets_next_collect(self):
         run = self._claimed("done")
         write(run / "tasks/out/S4-alpha.json", {"candidates": []})

@@ -83,7 +83,8 @@ S6_MAX_BYTES = 110 * 1024
 MIN_CONFIDENCE = 0.7      # 与回收阈值一致：置信度低于它的候选不进 S6（只会进“低置信补充建议”）
 LEASE_MIN = 25.0          # running 任务多久无输出/心跳更新判为超时（分钟）
 MAX_ATTEMPTS = 3          # 自动重派次数上限（attempts 到上限后超时标 dead）
-STALL_MIN = 5.0           # watch 多久没落盘就唤醒主会话（软告警，不自动重派）
+STALL_MIN = 15.0          # 未知阶段/无 --stall-min 时的软告警阈值（不自动重派）
+STALL_MIN_BY_STAGE = {"S4": 15.0, "S5": 15.0, "S6": 15.0, "S8": 20.0}
 WATCH_TIMEOUT = 1800.0    # watch 单次后台运行上限（秒）
 WATCH_INTERVAL = 2.0      # watch / wait 默认轮询间隔（秒；本地 stat 几乎零开销，大幅降低唤醒延迟）
 # 认领顺序：S4 → S5 两遍 → 仲裁 → S6 → S8 → S7 → 其他。前四个是一条链（后一步要等前一步的产出），链上的优先；
@@ -1397,8 +1398,19 @@ def runtime_sync(run: Path, active_run_ids: list[str], *,
             "notes": notes, "board": summary(board, scope, run)}
 
 
+def _stall_minutes(t: dict, stall_min: float | None = None) -> float:
+    """本任务的空闲告警阈值：显式 --stall-min 优先；否则按阶段宽限（速审档 S8 20 分钟，其余 15）。
+
+    2026-12-24 实测 S4 worker 从绑定到交卷 7–13 分钟、S8 读者 20 分钟以上，旧默认 5 分钟会在
+    正常模型思考阶段误报。这里只确定“何时提醒主会话核对存活”，不重派、不杀进程。
+    """
+    if stall_min is not None:
+        return float(stall_min)
+    return float(STALL_MIN_BY_STAGE.get(str(t.get("stage") or "").upper(), STALL_MIN))
+
+
 def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
-          interval: float = WATCH_INTERVAL, stall_min: float = STALL_MIN, binds: list[str] | None = None) -> dict:
+          interval: float = WATCH_INTERVAL, stall_min: float | None = None, binds: list[str] | None = None) -> dict:
     """只读观察 running 任务；有落盘进展/卡住迹象就唤醒主会话。
 
     与 wait 不同：不认领、不收卷、不重派、不改 board（--bind 除外：先把刚派出的任务绑定 run_id，再守候——
@@ -1434,8 +1446,10 @@ def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
                 ev = {"event": "done_marker", **brief,
                       "advice": "调用 `squad.py next` 收卷并补派（只信合法 output；done 标记不一定有效）。"}
                 done_events.append(ev)
-            if stall_min and stall_min > 0 and brief["idle_min"] >= float(stall_min):
+            limit = _stall_minutes(t, stall_min)
+            if limit > 0 and brief["idle_min"] >= limit:
                 ev = {"event": "stalled", **brief,
+                      "stall_min": limit,
                       "advice": "先核对运行时该 worker 是否仍存活：仍存活就向它发 steer，要求立刻把已有结果写盘；"
                                 "若运行记录显示已退出/失败，才 bind+reconcile 或确认无误后 retry --force；"
                                 "watch 未自动重派，避免与仍存活的 worker 并发写同一文件。"}
@@ -1448,7 +1462,9 @@ def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
                 reason = "no_running"
             res = summary(board, scope, run)
             res.update({"ok": True, "scope": scope, "wake": bool(events), "reason": reason,
-                        "events": events, "stall_min": float(stall_min),
+                        "events": events,
+                        "stall_min": float(stall_min) if stall_min is not None else STALL_MIN,
+                        "stall_min_by_stage": dict(STALL_MIN_BY_STAGE),
                         "timed_out": False, "elapsed_sec": round(time.monotonic() - started, 2)})
             if bound:
                 res["bound"] = bound
@@ -1459,7 +1475,9 @@ def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
         if time.monotonic() >= deadline:
             res = summary(board, scope, run)
             res.update({"ok": True, "scope": scope, "wake": False, "reason": "timeout",
-                        "events": [], "stall_min": float(stall_min),
+                        "events": [],
+                        "stall_min": float(stall_min) if stall_min is not None else STALL_MIN,
+                        "stall_min_by_stage": dict(STALL_MIN_BY_STAGE),
                         "timed_out": True, "elapsed_sec": round(time.monotonic() - started, 2)})
             if bound:
                 res["bound"] = bound
@@ -1632,8 +1650,8 @@ def main(argv=None) -> int:
                     help="running 任务多久（分钟）无输出/心跳更新判为超时并回收（默认 25）")
     ap.add_argument("--max-attempts", type=int, default=MAX_ATTEMPTS,
                     help="自动重派次数上限，到上限后超时标 dead（默认 3）")
-    ap.add_argument("--stall-min", type=float, default=STALL_MIN,
-                    help="watch 发现 running 任务多久（分钟）无输出/心跳就唤醒（默认 5；只告警不重派）")
+    ap.add_argument("--stall-min", type=float, default=None,
+                    help="显式覆盖 watch 空闲告警阈值（分钟）；不给则按阶段宽限 S4/S5/S6 15、S8 20（只告警不重派）")
     ap.add_argument("--lean", action="store_true",
                     help="精简输出：assignments 只留派单必需的字段，prompt 换成指向合成文件（契约+任务书全文）的一句话；"
                          "running/pending/logs 只留要点。主会话每轮读得少，派得快")

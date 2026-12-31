@@ -263,7 +263,8 @@ class SemanticCollectorTests(unittest.TestCase):
         rep = load(dst / "semantic_report.json")
         self.assertEqual(rep["counts"], {"candidates": 9, "accepted": 2, "suggestions": 7, "supplements": 0,
                                          "replaced_previous_semantic": 0, "strong_results": 0,
-                                         "fact_review_fields": 0})
+                                         "fact_review_fields": 0, "merged_duplicates": 0,
+                                         "accepted_after_dedup": 2})
         # 低置信候选不再在第一道门被打成 low_confidence：没经 S5 复核的如实记 pending_s5
         self.assertEqual(rep["by_status"], {"accepted": 2, "duplicate": 1, "invalid": 1,
                                             "pass_conflict": 2, "rejected_by_s6": 1, "pending_s5": 2})

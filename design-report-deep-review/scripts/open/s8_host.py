@@ -154,7 +154,32 @@ def edits_text(d):
 
 
 def disposition_text(d):
-    """定论的展示文字（已确定的事实, 要作者做的事）。报告与批注共用；没定论返回两个空串。"""
+    """公开的处置文字：只留已确定的问题事实和作者要做的事；没定论返回两个空串。
+
+    依据、同值核对、去哪核实/为什么定不了等内容是校审者的研究线索，只进后台
+    open/ 记录和校审报告的开放审查底稿，不进 issues.json/Word 批注。内部版见
+    disposition_internal_text。
+    """
+    d = d or {}
+    k = d.get("disposition") or ""
+    if k == "fix":
+        extra = f"；另需处理：{d['need']}" if d.get("need") else ""
+        return d.get("problem") or "", f"改为：{edits_text(d)}{extra}"
+    if k == "supply":
+        return d.get("problem") or "", f"需补充：{d.get('need') or '—'}" + (
+            f"（补在：{d.get('where')}）" if d.get("where") else "")
+    if k == "verify":
+        t = f"需进一步核实：{d.get('what') or '—'}"
+        if d.get("then"):
+            t += f"；核实后：{d['then']}"
+        if d.get("need") and d.get("downgraded") != "fix_cascade":
+            t += f"；还需：{d['need']}"
+        return d.get("problem") or "", t
+    return "", ""
+
+
+def disposition_internal_text(d):
+    """内部研究版（带依据、同值核对、核实线索），供底稿/调试用；不写进公开问题单。"""
     d = d or {}
     k = d.get("disposition") or ""
     if k == "fix":
@@ -1903,6 +1928,7 @@ class Host:
         for f in kept:
             if f.get("dup_of_phase1"):
                 fact, todo = _text(f)
+                statement = " ".join(x for x in (fact, todo) if x)
                 targets = []
                 for iid in f["dup_of_phase1"]:       # 与一期重复：挂到对应条目作补充，不新开条目
                     tgt = by_id.get(iid) or by_cand.get(str(iid))
@@ -1910,7 +1936,7 @@ class Host:
                         targets.append(tgt)
                 if targets:
                     for tgt in targets:
-                        tgt.setdefault("open_supplements", []).append({"open_id": f["id"], "statement": f"{fact} {todo}"})
+                        tgt.setdefault("open_supplements", []).append({"open_id": f["id"], "statement": statement})
                     continue
                 if not collected:
                     continue                         # 尚未回收语义候选：pending S4 候选待回收后再对回

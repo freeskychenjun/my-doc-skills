@@ -32,7 +32,8 @@ CALC_STATUS = {"pass": ("通过", "ok"), "fail": ("不通过", "bad"), "skip": (
 SEV_LABEL = {"A": "A · 严重", "B": "B · 重要", "C": "C · 一般", "D": "D · 提示"}
 FIX_LABEL = {"revise": "自动修订", "comment": "批注提示"}
 SRC_LABEL = {"legacy42": "旧 42 条", "facts": "事实卡", "calc": "计算复核", "semantic": "深度语义(S4–S6)",
-             "open": "开放审查(S8)"}
+             "open": "开放审查(S8)", "table_arith": "表内算术复算",
+             "unit_consistency": "单位一致性检查"}
 
 
 def load(p, default):
@@ -64,6 +65,24 @@ def fmt_num(x):
 
 def chip(text, cls="muted"):
     return f'<span class="chip {cls}">{esc(text)}</span>'
+
+
+def dedup_accounting(issue_dedup, n_issues):
+    """把问题级去重口径与本轮最终问题数对齐，避免把追加条目误说成经过去重。
+
+    semantic_collect 在开放审查等条目追加之前执行归并：raw_issues 是参与
+    归并的条目数，merged_issues 是被并入主条目的重复数，kept=raw-merged
+    是归并后留下的独立条目；n_issues 是写回/报告使用的最终问题单条数，
+    其超出 kept 的部分是之后追加的条目（如实列示，不混进去重数字）。
+    """
+    if not isinstance(issue_dedup, dict) or not issue_dedup:
+        return {}
+    total = max(0, int(n_issues or 0))
+    raw = max(0, int(issue_dedup.get("raw_issues") or total))
+    merged = max(0, int(issue_dedup.get("merged_issues") or 0))
+    kept = max(0, raw - merged)
+    return {"raw": raw, "merged": merged, "kept": kept, "extra": max(0, total - kept),
+            "total": total, "groups": len(issue_dedup.get("groups") or [])}
 
 
 def kv_table(rows, header=("项", "值")):
@@ -107,6 +126,17 @@ def main():
     review_ann = fact_review.get("annotations") or []
     review_cleared_issues = sum(int(x.get("removed_count") or 0) for x in review_clear)
     semantic_report = load(run / "semantic_report.json", {}) or {}
+    issue_dedup = stats.get("issue_dedup") or semantic_report.get("issue_dedup") or {}
+    if not isinstance(issue_dedup, dict):
+        issue_dedup = {}
+    dacc = dedup_accounting(issue_dedup, len(issues))
+    table_arith_stats = stats.get("table_arithmetic") or semantic_report.get("table_arithmetic") or {}
+    unit_stats = stats.get("unit_consistency") or semantic_report.get("unit_consistency") or {}
+    machine_checks = []
+    if isinstance(table_arith_stats, dict) and table_arith_stats.get("tables_scanned") is not None:
+        machine_checks.append((table_arith_stats, "表内算术复算"))
+    if isinstance(unit_stats, dict) and unit_stats.get("items_scanned") is not None:
+        machine_checks.append((unit_stats, "单位/数量级检查"))
     suggestions = load(run / "suggestions.json", []) or []
     supplements = load(run / "supplements.json", []) or []     # 低置信补充建议：不进问题单、不写批注
     sup_threshold = (supplements[0].get("min_confidence") if supplements else None)
@@ -149,6 +179,7 @@ def main():
                       (run / "calc" / "calc_checks.json", "calc_checks.json"),
                       (run / "suggestions.json", "suggestions.json"),
                       (run / "supplements.json", "supplements.json"),
+                      (run / "issue_dedup.json", "issue_dedup.json"),
                       (run / "semantic_report.json", "semantic_report.json")):
         if src.exists():
             dst = out_dir / name
@@ -246,7 +277,11 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 
     # ---- section 1: summary
     cards = [
-        ("%d" % len(issues), "问题总数", ""),
+        ("%d" % len(issues), "独立问题数（同根因归并后）" if issue_dedup else "问题总数", ""),
+    ]
+    if dacc:
+        cards.append(("%d" % dacc["merged"], f"已归并重复（{dacc['raw']} 条中）", "muted" if dacc["merged"] else ""))
+    cards += [
         ("%d" % len(results), "旧 42 条检查项", ""),
         ("%d" % iss_by_sev.get("A", 0), "A 级严重", "bad" if iss_by_sev.get("A") else ""),
         ("%d" % iss_by_sev.get("B", 0), "B 级重要", "warn" if iss_by_sev.get("B") else ""),
@@ -263,6 +298,30 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
     vchips = "".join(f'{chip(f"{v} {vc.get(v, 0)}", VERDICT_CLASS.get(v, "muted"))}' for v in VERDICT_ORDER if vc.get(v) or v in ("符合", "部分符合", "不符合"))
     srcchips = "".join(chip(f"{SRC_LABEL.get(k, k)} {n}", "acc") for k, n in iss_by_src.items())
     fixchips = "".join(chip(f"{FIX_LABEL.get(k, k)} {n}", "ok" if k == "revise" else "muted") for k, n in iss_by_fix.items())
+    dedup_chip = ""
+    dedup_note = ""
+    machine_chips = ""
+    machine_note = ""
+    if machine_checks:
+        _mc = []
+        for _ms, _mn in machine_checks:
+            _subject = f"{_ms.get('tables_scanned', 0)} 张表" if "tables_scanned" in _ms else f"{_ms.get('items_scanned', 0)} 条数值+单位"
+            _mc.append(f"{_mn}：{_subject}，确定性异常 {_ms.get('anomalies', 0)} 处，语义已覆盖 {_ms.get('covered', 0)}、机器补漏 {_ms.get('added', 0)}")
+        machine_chips = "".join(chip(x, "acc") for x in _mc)
+        machine_note = "；".join(_mc) + "。确定性检查只补语义未覆盖的异常，不重复立条；明细见 table_arithmetic.json、unit_consistency.json。"
+    h2_dedup = ""
+    if dacc:
+        extra_chip = f"；另追加 {dacc['extra']} 条" if dacc["extra"] else ""
+        dedup_chip = chip(f"同根因归并 {dacc['merged']} 条重复：{dacc['raw']}→{dacc['kept']} 个独立问题（{dacc['groups']} 组）{extra_chip}", "acc")
+        if dacc["merged"]:
+            h2_dedup = f"；参与归并的 {dacc['raw']} 条中另已归并 {dacc['merged']} 条重复，追加 {dacc['extra']} 条"
+        extra_note = (f"其后另有 {dacc['extra']} 条开放审查等追加条目（未参与本轮归并），"
+                      if dacc["extra"] else "")
+        dedup_note = (f" 问题级去重（同类问题只占一个号、只写一条批注）在参与归并的 {dacc['raw']} 条中把 {dacc['merged']} 条同根因重复"
+                      f"并入 {dacc['groups']} 个证据更充分的主条目，剩 {dacc['kept']} 条；{extra_note}"
+                      f"最终问题单共 {dacc['total']} 条独立问题。并入条目的 ID、定位、原文、问题与建议完整保存在主条目的"
+                      f" <code>merged_duplicates</code>（见 <a href=\"issue_dedup.json\">issue_dedup.json</a> 与主条目“同根因已归并”展开区），"
+                      f"不删证据。自动修订（revise）不参与归并。")
 
     docx_link = ""
     if final_docx:
@@ -279,7 +338,11 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 <h3>问题来源与处置</h3>
 <div class="chips">{srcchips}</div>
 <div class="chips">{fixchips}</div>
+{f'<div class="chips">{machine_chips}</div>' if machine_chips else ''}
+{f'<div class="chips">{dedup_chip}</div>' if dedup_chip else ''}
 <p class="small">说明：旧 42 条为逐条回归（口令与判定保持一致，共 {len(results)} 条检查项、{iss_by_src.get("legacy42", 0)} 条原问题）；新能力在其上追加事实卡一致性问题 {iss_by_src.get("facts", 0)} 条、计算复核问题 {iss_by_src.get("calc", 0)} 条、深度语义(S4–S6)问题 {iss_by_src.get("semantic", 0)} 条（合计 {len(issues)} 条）。语义候选一律 fix=comment，不自动改字；未并入的候选/待复核建议见 <a href="suggestions.json">suggestions.json</a>（{len(suggestions)} 条）。另有置信度低于阈值但两遍复核一致的 <a href="#supplements">低置信补充建议 {len(supplements)} 条</a>，只列不并、不写批注{f'（其中 {sup_unverified} 条未做 S6 查证，表里已标）' if sup_unverified else ''}。</p>
+{f'<p class="small" id="dedupNote">{dedup_note}</p>' if dedup_note else ''}
+{f'<p class="small" id="machineNote">{esc(machine_note)}</p>' if machine_note else ''}
 <p class="small">源文档：<code>{esc(docx_path)}</code>；{n_para} 段 / {n_tab} 表；报告生成时间 {esc(generated)}。</p>
 </section>"""
 
@@ -495,28 +558,45 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
         src = it.get("source", "?")
         fix = it.get("fix", "?")
         sev_cls = {"A": "bad", "B": "warn", "C": "muted"}.get(sev, "muted")
-        src_cls = {"facts": "acc", "calc": "acc", "semantic": "acc"}.get(src, "muted")
+        src_cls = {"facts": "acc", "calc": "acc", "semantic": "acc", "table_arith": "acc", "unit_consistency": "acc"}.get(src, "muted")
         fix_cls = "ok" if fix == "revise" else "muted"
         rev = it.get("revision") or {}
         rev_html = ""
         if rev:
             rev_html = f'<div class="small">修订：<code>{esc(rev.get("before"))}</code> → <code>{esc(rev.get("after"))}</code>（段 {esc(rev.get("para"))}）</div>'
+        related = it.get("related_locs") or []
+        loc_html = esc("、".join(it.get("loc", []) or []))
+        if related:
+            loc_html += f'<div class="small">同根因另涉：{esc("、".join(related))}</div>'
+        dups = it.get("merged_duplicates") or []
+        merged_html = ""
+        if dups:
+            dup_parts = []
+            for d in dups:
+                dup_parts.append(
+                    f'<div class="issue-quote"><b>{esc(d.get("id"))}</b>（{esc(d.get("sev"))}，{esc(d.get("evi"))}）'
+                    f' · {esc("、".join(d.get("loc", []) or []))}</div>'
+                    f'<div class="issue-detail"><b>原文：</b>{esc(d.get("quote"))}<br><b>问题：</b>{esc(d.get("detail"))}'
+                    f'<br><b>建议：</b>{esc(d.get("suggest"))}</div>')
+            merged_html = (f'<details class="dedup-box"><summary>同根因已归并 {len(dups)} 条重复：'
+                           f'{esc("、".join(str(d.get("id")) for d in dups))}（不单列、不重复批注）</summary>'
+                           + "".join(dup_parts) + "</details>")
         issue_rows.append(
             f'<tr data-src="{esc(src)}" data-sev="{esc(sev)}" class="{"revise-row" if fix == "revise" else ""}">'
             f'<td><b>{esc(it.get("id"))}</b></td>'
             f'<td>{chip(sev, sev_cls)}</td>'
             f'<td>{chip(SRC_LABEL.get(src, src), src_cls)}</td>'
             f'<td>{esc(it.get("req"))}<div class="small">{esc(it.get("req_name"))}</div></td>'
-            f'<td>{esc("、".join(it.get("loc", []) or []))}</td>'
-            f'<td><div class="issue-quote">{esc(it.get("quote"))}</div><details><summary>问题与建议</summary><div class="issue-detail"><b>问题：</b>{esc(it.get("detail"))}<br><b>建议：</b>{esc(it.get("suggest"))}</div></details>{rev_html}</td>'
+            f'<td>{loc_html}</td>'
+            f'<td><div class="issue-quote">{esc(it.get("quote"))}</div><details><summary>问题与建议</summary><div class="issue-detail"><b>问题：</b>{esc(it.get("detail"))}<br><b>建议：</b>{esc(it.get("suggest"))}</div></details>{merged_html}{rev_html}</td>'
             f'<td>{chip(FIX_LABEL.get(fix, fix), fix_cls)}</td>'
             f"</tr>"
         )
     issues_html = f"""
 <section id="issues">
-<h2>四、问题清单（{len(issues)} 条）</h2>
+<h2>四、问题清单（{len(issues)} 个独立问题{h2_dedup}）</h2>
 <div class="toolbar">
-<select id="fSrc"><option value="">全部来源</option><option value="legacy42">旧 42 条（{iss_by_src.get("legacy42", 0)}）</option><option value="facts">事实卡（{iss_by_src.get("facts", 0)}）</option><option value="calc">计算复核（{iss_by_src.get("calc", 0)}）</option><option value="semantic">深度语义 S4–S6（{iss_by_src.get("semantic", 0)}）</option><option value="open">开放审查 S8（{iss_by_src.get("open", 0)}）</option></select>
+<select id="fSrc"><option value="">全部来源</option><option value="legacy42">旧 42 条（{iss_by_src.get("legacy42", 0)}）</option><option value="facts">事实卡（{iss_by_src.get("facts", 0)}）</option><option value="calc">计算复核（{iss_by_src.get("calc", 0)}）</option><option value="semantic">深度语义 S4–S6（{iss_by_src.get("semantic", 0)}）</option><option value="open">开放审查 S8（{iss_by_src.get("open", 0)}）</option><option value="table_arith">表内算术复算（{iss_by_src.get("table_arith", 0)}）</option><option value="unit_consistency">单位一致性检查（{iss_by_src.get("unit_consistency", 0)}）</option></select>
 <select id="fSev"><option value="">全部严重度</option><option value="A">A 严重</option><option value="B">B 重要</option><option value="C">C 一般</option></select>
 <input id="fText" type="search" placeholder="搜索 ID / 要求 / 原文 / 建议…">
 <span class="small" id="fCount"></span>
@@ -524,7 +604,7 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
 <div class="table-wrap" style="max-height:760px"><table id="issueTable"><thead><tr><th>ID</th><th>严重度</th><th>来源</th><th>检查要求</th><th>定位</th><th>原文片段 / 问题与建议</th><th>处置</th></tr></thead><tbody>
 {''.join(issue_rows)}
 </tbody></table></div>
-<p class="small">全部 {len(issues)} 条的 “quote” 已在门禁中逐条核对可在文档中命中（正文 / 表格 / 文本框）；点击每行 “问题与建议” 可展开。</p>
+<p class="small">全部 {len(issues)} 条的 “quote” 已在门禁中逐条核对可在文档中命中（正文 / 表格 / 文本框）；点击每行 “问题与建议” 可展开。同根因重复已并入主条目（在“同根因已归并”中可展开查看原 ID、定位、原文与建议），不再单独占号或重复写批注。</p>
 </section>"""
 
     # ---- section 4b: 低置信补充建议（只差置信度：去重、两遍复核都过了；查证与否逐条标）----
@@ -1039,7 +1119,16 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
     else:
         md.append(f"\n本次未提供旧 42 条结论，仅有确定性直出 {len(results)} 条。")
     md.append("\n问题来源：" + "；".join(f"{SRC_LABEL.get(k, k)} {n}" for k, n in iss_by_src.items()))
+    if machine_note:
+        md.append("\n确定性复核：" + machine_note)
     md.append("；处置：" + "；".join(f"{FIX_LABEL.get(k, k)} {n}" for k, n in iss_by_fix.items()) + "\n")
+    if dacc:
+        extra_note = (f"其后另有 {dacc['extra']} 条开放审查等追加条目（未参与本轮归并），"
+                      if dacc["extra"] else "")
+        md.append(f"\n问题级去重：参与归并的 {dacc['raw']} 条中 {dacc['merged']} 条同根因重复已并入 {dacc['groups']} 个主条目，"
+                  f"剩 {dacc['kept']} 条；{extra_note}最终问题单共 {dacc['total']} 条独立问题。"
+                  f"被并条目的 ID、定位、原文、问题与建议保留在主条目 `merged_duplicates` "
+                  f"（机器可读见 `issue_dedup.json` 与 `issues.json`）。自动修订不参与归并。\n")
     md.append("\n## 二、跨章事实卡\n")
     _hyd_cards = [f for f in facts if f.get("layer") in ("规模参数", "投资", "建设内容")]
     _res_cards = [f for f in facts if f.get("layer") == "水库特征参数"]
@@ -1102,11 +1191,21 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
                 x.get("id"), x.get("rule_name"), "、".join(x.get("loc") or []), _hv(x), _mv(x), _cd(x),
                 PSTATUS.get(x.get("processed"), "未处理")]) + " |")
     md.append("\n## 四、问题清单\n")
-    md.append(f"完整 {len(issues)} 条的可筛选表格见 `校审报告.html`；下面按来源逐条列出（ID｜严重度｜证据｜要求｜定位｜处置｜原文｜问题）。\n")
+    if dacc:
+        _acc_txt = f"参与归并的 {dacc['raw']} 条归并掉 {dacc['merged']} 条同根因重复，剩 {dacc['kept']} 条"
+        if dacc["extra"]:
+            _acc_txt += f"；另追加 {dacc['extra']} 条"
+        md.append(f"现存 {len(issues)} 个独立问题（{_acc_txt}）的可筛选表格见 `校审报告.html`；"
+                  f"下面按来源逐条列出（ID｜严重度｜证据｜要求｜定位｜处置｜原文｜问题），主条目后附同根因归并明细。\n")
+    else:
+        md.append(f"现存 {len(issues)} 个独立问题的可筛选表格见 `校审报告.html`；"
+                  f"下面按来源逐条列出（ID｜严重度｜证据｜要求｜定位｜处置｜原文｜问题）。\n")
     # 按来源逐条列出：瓦埠湖实测时这里只列事实卡/计算两段，旧 42 条直出的 7 条与深度语义 131 条在 MD 里全缺，
     # 还打印“本次无旧 42 条问题”，与 issues.json 自相矛盾。
     _src_order = [("semantic", "深度语义（S4–S6）"), ("open", "开放审查（S8，默认入单；过了复核和定论的发现）"),
-                  ("facts", "事实卡一致性"), ("calc", "计算复核"), ("legacy42", "旧 42 条直出问题")]
+                  ("facts", "事实卡一致性"), ("calc", "计算复核"), ("table_arith", "表内算术复算"),
+                  ("unit_consistency", "单位一致性检查"),
+                  ("legacy42", "旧 42 条直出问题")]
     _listed = False
     for skey, stitle in _src_order:
         rows = [it for it in issues if it.get("source") == skey]
@@ -1119,13 +1218,26 @@ footer{padding:18px 0 0;color:var(--muted);font-size:12px;text-align:center}
         if skey == "semantic":
             md.append("证据等级：E4 为模型判断，E3 为报告原文交叉比对证实，E2 为标准法规清单核实；全部只批注、不改字。\n")
         md.append("| ID | 严重度 | 证据 | 要求 | 定位 | 处置 | 原文 | 问题 |\n|---|---|---|---|---|---|---|---|")
+        merged_lines = []
         for it in rows:
+            related = it.get("related_locs") or []
+            loc_text = "、".join(it.get("loc", []) or [])
+            if related:
+                loc_text += "（同根因另涉：" + "、".join(related) + "）"
             md.append("| " + " | ".join([
                 str(it.get("id")), str(it.get("sev")), str(it.get("evi")), str(it.get("req_name")),
-                "、".join(it.get("loc", []) or []), str(it.get("fix")),
+                loc_text, str(it.get("fix")),
                 str(it.get("quote", "")).replace("|", "\\|").replace("\n", " "),
                 str(it.get("detail", "")).replace("|", "\\|").replace("\n", " "),
             ]) + " |")
+            for d in it.get("merged_duplicates") or []:
+                merged_lines.append(
+                    f"- **{it.get('id')} ← {d.get('id')}**（{d.get('sev')}／{d.get('evi')}，定位 "
+                    + "、".join(d.get("loc", []) or []) + f"）：{d.get('detail')} 建议：{d.get('suggest')}")
+        if merged_lines:
+            md.append(f"\n**{stitle}：同根因归并明细（{len(merged_lines)} 条已并入上表主条目，不单列、不重复批注）**\n")
+            md.extend(merged_lines)
+            md.append("")
     if supplements:
         md.append(f"\n### 低置信补充建议（{len(supplements)} 条，未进问题单、未写批注）\n")
         md.append(f"置信度低于阈值 {sup_threshold}，但去重、S5 两遍复核一致（或经仲裁）。"

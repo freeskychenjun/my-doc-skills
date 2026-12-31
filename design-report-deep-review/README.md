@@ -288,7 +288,7 @@ README.md                 本使用说明（最全）
 requirements.txt          python-docx==1.2.0
 scripts/run.py            一键编排：确认→抽取→证据→facts/calc→issues→semantic回收→polish→写回→门禁→报告
 scripts/extract/          抽取（paragraphs/tables，排除文本框）
-scripts/evidence/         旧确定性检查/切片、numeric_units
+scripts/evidence/         旧确定性检查/切片、numeric_units、table_arithmetic（表算术）、unit_consistency（单位/数量级）
 scripts/facts/            facts.py（23 卡、两遍模型候选回扫去重；水库包逐值事实归属，§30）
 scripts/calc/             calc_review.py、formula_lib.py、formula_eval.py
 scripts/issues/           build_issues、numeric_guard、semantic_collect、split_chapters、build_taskbooks 等
@@ -1027,3 +1027,21 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 ### 验证
 
 - 新增回归用例 11 项（`test_open.py`、`test_fixes.py`、`test_phase2_speed.py`、`test_attribution.py`），全量默认单测 **273 项 OK**；山许产物级回归 `tests/shanxu_product_regression.py` **PASS**（未登记差异 0 处）。
+
+## 34. 确定性补强与收口合并：表内算术复算 + 单位一致性（含子域隔离）+ 问题级归并 + S8 公开/内部分离（2026-12-31）
+
+合入另一台工作站基于首轮深度校审复盘落地的四类确定性补强，并在 `2026大纲` 实测反馈上补齐 `length` 物理子域隔离与并列自比修复：
+
+- **表内算术复算**（`scripts/evidence/table_arithmetic.py`、`table_arith_merge.py`，由 `semantic_collect.py` 自动调用）：对合计/总计行、平均行、最大/最小行、小计/合计列及灌溉制度表阶段天数与合计做独立复算并写 `table_arithmetic.json`；“语义优先、机器补漏”幂等执行，仅语义未覆盖的表才补立 `source=table_arith`（E1、B、comment）。
+- **单位/数量级一致性检查**（`scripts/evidence/unit_consistency.py`，由 `semantic_collect.py` 在表算术之后、问题归并之前调用）：复用 `numeric_units.py` 抽取的“数值+单位”，做**同值异单位**（≥4 位有效数字、同量纲）与同句**分量超总量**两类严格判定并写 `unit_consistency.json`，表格单元格定位统一归一为表号字符串，仅未覆盖异常补立 `source=unit_consistency`（`req=unit_001`、E1、B、comment）。
+  - **跨子域隔离与并列修复**：针对 `2026大纲` 实测中“洪峰水位/设计洪水位（m）”与“省道/乡村道路长度（km）”纯数值巧合误报（`41.79`、`70.13`），为 `length` 量纲增加物理子域隔离（`rain` 降雨/蒸发、`elev` 水位/高程、`linear` 道路/河长/堤线、`section` 管径/断面），按最靠近数值的紧邻指标词判定，互异子域不再碰撞（同子域仍照常检出）；同时修复 1:1 并列时 top 桶与自身对比产生 `ratio=1` 的缺陷。`2026大纲` 全文 5338 条数值+单位验证 0 误报。
+- **问题级同根因归并**（`scripts/issues/issue_dedup.py`，接入 `semantic_collect.py`）：在候选级去重之后对 `fix=comment` 条目按可审计规则/阈值（`EXACT_SIM`/`SAME_REQ_SIM`/`PARAPHRASE_SIM`/`NUM_OVERLAP`）做第二道同根因归并，保留证据更充分的主条目，被并条目完整归档至 `merged_duplicates` 与 `issue_dedup.json`，主条目附 `related_locs`；自动修订（`revise`）不参与。
+- **S8 公开/内部分离、批注来源标签、`watch` 阶段宽限与计算证据受限**：
+  - `scripts/open/s8_host.py` 拆分公开 `disposition_text()` 与内部 `disposition_internal_text()`，不再把“依据/同值核对/去哪核实/报告内定不了的原因”拼进公开问题单与 Word 批注；
+  - `scripts/writeback/comment_format.py` 与 `scripts/report/build_report.py` 增补 `table_arith`、`unit_consistency` 来源展示及去重口径 `dedup_accounting()`（将归并前/归并后与后续追加条目分列）；
+  - `scripts/squad.py` `watch` 默认空闲告警阈值按阶段放宽（S4/S5/S6 15 分钟、S8 20 分钟，`--stall-min` 仍可显式覆盖，只告警不重派）；
+  - `scripts/report/completion.py` 对 `calc_checks.json` 非空且全部 `skip/na` 并写清原因的命题标为 `limited`（证据受限，不算未完成、不降级可交付判定、不要求重跑）。
+
+### 验证
+
+- 新增 `tests/test_table_arithmetic.py`、`tests/test_unit_consistency.py`（含 `length` 跨子域防误报与并列回归 12 项）、`tests/test_issue_dedup.py` 及 `test_completion.py`/`test_open.py`/`test_rework.py`/`test_squad.py` 回归，全量默认单测 **307 项 OK**；山许产物级回归 `tests/shanxu_product_regression.py` **PASS**（未登记差异 0 处）。
