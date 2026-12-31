@@ -1,9 +1,16 @@
 # S4 事实卡冲突复核任务书 · {{TASK_ID}}
 
 ## 输入
-- 事实卡：`<out>/facts/facts.json`
-- 冲突字段摘要：`<out>/facts/facts_conflicts.json`
-- 文档模型：`<out>/extract/doc.json`
+- **下方已内嵌每个冲突字段的聚类与提及处原文上下文**，有这份任务书就够了。不要读 `scripts/` 源码、不要整读 `extract/doc.json`。
+- 只有某处上下文不够看清口径时，才用下面的查证工具按需补查（建议多个定位合为一次 `batch`）。
+
+## 查证工具
+
+在项目根目录 `{{ROOT}}` 下执行（先 cd 进去），命令整条照抄：
+
+`{{TOOL}} <命令>`
+
+常用：`batch`（stdin 传 JSON 数组一次执行多条 `read/table/search`）、`read P0120 P0124`、`table T012`、`search 词1 词2`。
 
 ## 需要你做的
 对本任务书列出的每一个 `status` 为 `conflict_*` 的字段，逐条看所有 `mentions` 的上下文（`loc`、`snippet`），判断这些数值是否真的是同对象、同口径的矛盾：
@@ -36,3 +43,10 @@
 - `judgement` 只能是 `口径不同`、`不成立`、`同口径不同值`、`证据不足` 之一。
 - `recommend_fix` 只能是 `drop`（前两种）或 `comment`（后两种）。
 - `rationale` 至少 8 个字，写清依据；`evidence_locs` 至少 1 个，且至少 1 个必须是该冲突 `clusters[].locs` 中出现过的 `P…`/`T…` 编号（可以另加文中确实存在、支撑你判断的其他编号）。空列表、不存在的编号或只引无关段落都不会被采用。
+- 可直接一次写完，或分批调用 `{{WRITER}} append` 追加落盘并自动刷新心跳。
+
+## 写完后自检并自动写完成标记（必做）
+
+`{{VALIDATE}}`
+
+全部通过（最后一行是 `OK`）时会自动写入完成标记；有问题就改到通过。

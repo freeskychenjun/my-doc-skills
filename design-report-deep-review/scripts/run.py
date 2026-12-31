@@ -531,6 +531,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--adopt-source", action="store_true",
                     help="只用于升级前建的旧运行目录（配置里没有源稿摘要）：把当前源稿登记为这个目录的原稿后续跑。"
                          "须先向用户核实它就是生成任务时用的那一份；源稿内容与已登记摘要不同时本开关无效")
+    ap.add_argument("--force-rerun", action="store_true",
+                    help="续跑时强制重跑全部上游步骤（抽取/确定性检查/事实卡/计算/润色/任务书），不复用已有产物")
     return ap
 
 
@@ -721,36 +723,72 @@ def main(argv=None):
             print("\n" + msg)
         return code
 
-    # ---------------- 1. 抽取 ----------------
-    rc = r.step("1/8 统一抽取 (S1 extract_docx)", [PY, ROOT / "scripts/extract/extract_docx.py", docx, ext])
-    if rc != 0:
-        return finish(rc, "[FAIL] 抽取失败")
-    meta = load(ext / "meta.json", {}) or {}
-    doc = load(ext / "doc.json", {}) or {}
-    r.log(f"  → 段落 {meta.get('paragraphs')}，表格 {meta.get('tables')}，doc.json {len(doc.get('paragraphs', []))} 段"
-          f"（若数字不一致说明抽取结果异常）")
+    # ---------------- 增量复用判定（Phase 2 E6） ----------------
+    # 续跑时源稿 sha256 与上游配置（--area/--packages/mode 等）完全未变、且无 --golden/--force-rerun：
+    # 复用已有 extract/det/facts/calc/polish/taskbooks，只重跑回收/开放收卷/写回/门禁/报告。
+    can_reuse = (
+        plan["inherit"]
+        and not getattr(a, "force_rerun", False)
+        and not changes
+        and not golden
+        and bool(a.semantic_collect or (out / "writeback" / "comment_briefs.json").is_file())
+    )
+    reused_steps: list[str] = []
 
-    # ---------------- 2. 确定性证据 ----------------
-    for label, script in (("2/8 确定性检查 deterministic_checks", "scripts/evidence/deterministic_checks.py"),
-                          ("2/8 分组切片 slice_artifacts", "scripts/evidence/slice_artifacts.py"),
-                          ("2/8 确定性直出结论 det_findings", "scripts/evidence/det_findings.py")):
-        rc = r.step(label, [PY, ROOT / script, ext])
+    def _has_newer(target: Path, globs: list[Path]) -> bool:
+        if not target.is_file():
+            return True
+        t_mt = target.stat().st_mtime
+        return any(p.is_file() and p.stat().st_mtime > t_mt for p in globs)
+
+    # ---------------- 1. 抽取 / 2. 确定性证据 ----------------
+    ext_ready = (
+        can_reuse
+        and (ext / "doc.json").is_file()
+        and (ext / "meta.json").is_file()
+        and (ext / "det_findings.json").is_file()
+        and (ext / "number_units.json").is_file()
+        and (ext / "_slices").is_dir()
+        and any((ext / "_slices").glob("group*.json"))
+    )
+    if ext_ready:
+        reused_steps += ["extract", "deterministic"]
+        r.log("[增量复用] 源稿未变且配置一致，复用已有 extract/ 与确定性证据（加 --force-rerun 可强制重跑）。")
+    else:
+        rc = r.step("1/8 统一抽取 (S1 extract_docx)", [PY, ROOT / "scripts/extract/extract_docx.py", docx, ext])
         if rc != 0:
-            return finish(rc, f"[FAIL] {label} 失败")
-    # 数值单位层：附加在旧 numbers.json 之外的新产物，不给旧口径引入回归风险。
-    rc = r.step("2/8 数值单位三元组 numeric_units", [PY, ROOT / "scripts/evidence/numeric_units.py", ext])
-    if rc != 0:
-        return finish(rc, "[FAIL] 数值单位层失败")
+            return finish(rc, "[FAIL] 抽取失败")
+        meta = load(ext / "meta.json", {}) or {}
+        doc = load(ext / "doc.json", {}) or {}
+        r.log(f"  → 段落 {meta.get('paragraphs')}，表格 {meta.get('tables')}，doc.json {len(doc.get('paragraphs', []))} 段"
+              f"（若数字不一致说明抽取结果异常）")
+
+        for label, script in (("2/8 确定性检查 deterministic_checks", "scripts/evidence/deterministic_checks.py"),
+                              ("2/8 分组切片 slice_artifacts", "scripts/evidence/slice_artifacts.py"),
+                              ("2/8 确定性直出结论 det_findings", "scripts/evidence/det_findings.py")):
+            rc = r.step(label, [PY, ROOT / script, ext])
+            if rc != 0:
+                return finish(rc, f"[FAIL] {label} 失败")
+        # 数值单位层：附加在旧 numbers.json 之外的新产物，不给旧口径引入回归风险。
+        rc = r.step("2/8 数值单位三元组 numeric_units", [PY, ROOT / "scripts/evidence/numeric_units.py", ext])
+        if rc != 0:
+            return finish(rc, "[FAIL] 数值单位层失败")
 
     # ---------------- 3. 事实卡 / 4. 计算复核 ----------------
     has_hydro = "hydro" in packages
+    calc_recomputed = False
     if has_hydro:
-        fact_pkgs = [p for p in packages if (ROOT / "packages" / p / "fact_fields.json").exists()] or ["hydro"]
-        rc = r.step("3/8 事实卡与跨章一致性 (S3 facts)", [PY, ROOT / "scripts/facts/facts.py",
-                                                       "--extract", ext, "--pkg", ",".join(fact_pkgs),
-                                                       "--out", out / "facts", "--area", fact_area])
-        if rc != 0:
-            return finish(rc, "[FAIL] 事实卡失败")
+        facts_json = out / "facts" / "facts.json"
+        if ext_ready and facts_json.is_file():
+            reused_steps.append("facts")
+            r.log("[增量复用] 复用已有 facts/facts.json。")
+        else:
+            fact_pkgs = [p for p in packages if (ROOT / "packages" / p / "fact_fields.json").exists()] or ["hydro"]
+            rc = r.step("3/8 事实卡与跨章一致性 (S3 facts)", [PY, ROOT / "scripts/facts/facts.py",
+                                                           "--extract", ext, "--pkg", ",".join(fact_pkgs),
+                                                           "--out", out / "facts", "--area", fact_area])
+            if rc != 0:
+                return finish(rc, "[FAIL] 事实卡失败")
         # 对象归属：--area 没命中、或有的取值判断不了属于谁时，日志里要说清楚，不能让人以为事实卡比对是完整的
         _att = load(out / "facts" / "fact_attribution.json", None)
         if isinstance(_att, dict):
@@ -759,17 +797,26 @@ def main(argv=None):
             if _att.get("pending"):
                 r.log(f"[事实归属] {len(_att['pending'])} 条取值判断不了属于哪个对象（或所在表格列的口径不明），"
                       "已列为待核实、未参与冲突判定与数字修订；见 facts/fact_attribution.json")
-        # 先把上一轮 S4 计算复核写出的命题收进 calc_propositions.json，calc_review 才会复算它们
-        r.step("4/8 计算命题回收 (pending_props --collect)", [PY, ROOT / "scripts/calc/pending_props.py",
-                                                           "--extract", ext, "--out", out / "calc", "--collect"])
-        rc = r.step("4/8 计算复核 (calc_review)", [PY, ROOT / "scripts/calc/calc_review.py",
-                                                 "--extract", ext, "--out", out / "calc"])
-        if rc != 0:
-            return finish(rc, "[FAIL] 计算复核失败")
-        rc = r.step("4/8 待复核计算命题 (pending_props)", [PY, ROOT / "scripts/calc/pending_props.py",
-                                                         "--extract", ext, "--out", out / "calc"])
-        if rc != 0:
-            return finish(rc, "[FAIL] 待复核计算命题生成失败")
+        calc_json = out / "calc" / "calc_checks.json"
+        pend_json = out / "calc" / "pending_propositions.json"
+        calc_inputs = (list((out / "tasks" / "out").glob("S4-calc*.json"))
+                       + list((out / "tasks" / "out").glob("calc_propositions*.json")))
+        if ext_ready and calc_json.is_file() and pend_json.is_file() and not _has_newer(calc_json, calc_inputs):
+            reused_steps.append("calc")
+            r.log("[增量复用] 复用已有 calc/calc_checks.json（无新增计算命题）。")
+        else:
+            calc_recomputed = True
+            # 先把上一轮 S4 计算复核写出的命题收进 calc_propositions.json，calc_review 才会复算它们
+            r.step("4/8 计算命题回收 (pending_props --collect)", [PY, ROOT / "scripts/calc/pending_props.py",
+                                                               "--extract", ext, "--out", out / "calc", "--collect"])
+            rc = r.step("4/8 计算复核 (calc_review)", [PY, ROOT / "scripts/calc/calc_review.py",
+                                                     "--extract", ext, "--out", out / "calc"])
+            if rc != 0:
+                return finish(rc, "[FAIL] 计算复核失败")
+            rc = r.step("4/8 待复核计算命题 (pending_props)", [PY, ROOT / "scripts/calc/pending_props.py",
+                                                             "--extract", ext, "--out", out / "calc"])
+            if rc != 0:
+                return finish(rc, "[FAIL] 待复核计算命题生成失败")
     else:
         r.log("[跳过] 未选 hydro 包：不运行事实卡字段回扫与水文计算复核。")
 
@@ -822,20 +869,32 @@ def main(argv=None):
 
     # ---------------- 5b. 逐段润色（S6b，两遍改写 → 合并/仲裁/查证 → finalize） ----------------
     if polish:
-        pol_script = ROOT / "scripts/polish/polish_stage.py"
-        rc = r.step("5b/8 逐段润色准备 (S6b polish prepare)",
-                    [PY, pol_script, "prepare", "--run", out, "--docx", docx])
-        if rc != 0:
-            return finish(rc, "[FAIL] polish prepare 失败")
-        rc = r.step("5b/8 逐段润色收口 (S6b polish finalize)",
-                    [PY, pol_script, "finalize", "--run", out, "--docx", docx, "--report", docx.stem])
-        if rc != 0:
-            return finish(rc, "[FAIL] polish finalize 失败")
-        pst = load(out / "polish" / "polish_status.json", {}) or {}
-        r.log(f"[S6b] 逐段润色状态: {pst.get('status')}")
-        if pst.get("status") != "complete":
-            r.log("[提示] 逐段润色尚未 complete（等待外部改写/仲裁/查证产物）；本次不把润色结果并入写回，"
-                  "可用 --polish no 重跑或补齐产物后重跑。")
+        pol_dir = out / "polish"
+        pol_final = pol_dir / "final.json"
+        pol_st = load(pol_dir / "polish_status.json", {}) or {}
+        pol_inputs = (list(pol_dir.glob("pass*_part*.json")) + list(pol_dir.glob("arb*.json"))
+                      + [p for p in pol_dir.glob("verify*.json") if p.name != "apply-verdicts.json"])
+        has_revise_issue = any(it.get("fix") == "revise" for it in (load(out / "issues.json", []) or []))
+        if (ext_ready and pol_st.get("status") == "complete" and pol_final.is_file()
+                and (pol_dir / "protected_ids.json").is_file() and not has_revise_issue
+                and not _has_newer(pol_final, pol_inputs)):
+            reused_steps.append("polish")
+            r.log("[增量复用] 复用已有 polish/final.json（状态 complete 且无新增外部润色产物）。")
+        else:
+            pol_script = ROOT / "scripts/polish/polish_stage.py"
+            rc = r.step("5b/8 逐段润色准备 (S6b polish prepare)",
+                        [PY, pol_script, "prepare", "--run", out, "--docx", docx])
+            if rc != 0:
+                return finish(rc, "[FAIL] polish prepare 失败")
+            rc = r.step("5b/8 逐段润色收口 (S6b polish finalize)",
+                        [PY, pol_script, "finalize", "--run", out, "--docx", docx, "--report", docx.stem])
+            if rc != 0:
+                return finish(rc, "[FAIL] polish finalize 失败")
+            pst = load(out / "polish" / "polish_status.json", {}) or {}
+            r.log(f"[S6b] 逐段润色状态: {pst.get('status')}")
+            if pst.get("status") != "complete":
+                r.log("[提示] 逐段润色尚未 complete（等待外部改写/仲裁/查证产物）；本次不把润色结果并入写回，"
+                      "可用 --polish no 重跑或补齐产物后重跑。")
 
     # ---------------- 6. 写回 ----------------
     if not a.no_writeback:
@@ -891,11 +950,22 @@ def main(argv=None):
     # ---------------- 任务书 (S4/S5/S6) ----------------
     # 先于门禁生成：deep 档的质量门禁要核对章节切片文件（≤400 段 / ≤120 KB）是否真的落盘。
     tb_script = ROOT / "scripts/issues/build_taskbooks.py"
-    if tb_script.exists():
+    tb_ready = (
+        ext_ready
+        and not calc_recomputed
+        and (out / "tasks" / "index.json").is_file()
+        and (mode != "deep" or (out / "tasks" / "chapters" / "index.json").is_file())
+    )
+    if tb_ready:
+        reused_steps.append("taskbooks")
+        r.log("[增量复用] 复用已有 tasks/ 任务书与章节切片。")
+    elif tb_script.exists():
         rc = r.step("生成任务书 (S4/S5/S6/S6b)", [PY, tb_script, "--run", out])
         if rc != 0:
             r.log("[FAIL] 任务书生成失败：任务书是声明的交付物，本次运行判失败。")
             taskbooks_failed = True
+    if reused_steps:
+        cfg["last_run"]["reused_steps"] = reused_steps
 
     # ---------------- 7. 门禁 ----------------
     gate_rc = 0

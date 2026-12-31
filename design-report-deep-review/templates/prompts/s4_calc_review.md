@@ -4,10 +4,13 @@
 两件事：解释机器复算**不通过**的条目；把机器因“句内缺输入”而跳过的计算关系**补全成命题并复算**。计算复核只认同一句里的输入，跨段的计算关系靠这一步接上。
 
 ## 输入
-- 计算复核结果：`<out>/calc/calc_checks.json`
-- 待复核计算命题：`<out>/calc/pending_propositions.json`（下方清单是它的摘要）
+- **下方已内嵌所有 `fail` 原文、待复核计算命题及候选原文、可用公式库速查**，一般无需再翻 `calc_checks.json`、`pending_propositions.json`、`formulas.json` 或 `extract/doc.json`。
+- 需要核对前后段口径或复算时，用下方查证工具（多个核对合并为一次 `batch`）：
 
-`<out>` 指本次运行目录。
+在项目根目录 `{{ROOT}}` 下执行：`{{TOOL}} <命令>`
+- `batch`：stdin 传 JSON 数组，一次执行多条 `read`/`table`/`search`/`calc`；
+- `calc --formula "Q/F" --inputs '{"Q":82.05,"F":104.04}' --stated 0.79`：复算，不要心算；
+- `read P0120 P0124` / `table T012` / `search 词`。
 
 ## 一、对每条 `fail`
 1. 抄录 `rule`、`loc`、`stated`、`expected`、`diff`。
@@ -52,5 +55,11 @@
 ```
 
 - `rows` 对应每条 `fail`；`propositions` 与 `unresolved` 合起来应覆盖清单里的每一条待复核命题。
-- **增量写盘**：每处理 3–4 条整体重写一次输出文件。
+- **增量写盘**：每处理 5–8 条调用 `{{WRITER}} append`（只传新增条目），自动合并落盘并刷新心跳（短任务可一次写完）。
 - 禁止在复核时改动脚本产物；如对规则本身有异议，写 `rule_dispute` 说明。
+
+## 写完后自检并自动写完成标记（必做）
+
+`{{VALIDATE}}`
+
+全部通过（最后一行是 `OK`）时会自动写入完成标记；有问题就改到通过。

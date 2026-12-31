@@ -207,6 +207,11 @@ class Host:
         mapping.setdefault("PLAN_OUT", "S8-plan.json")
         line = mapping.get("LINE_ID") or mapping.get("REVIEW_LINE")
         mapping.setdefault("TOOL", base + (f" --line {line}" if line else ""))
+        if mapping.get("LINE_ID"):
+            lid = str(mapping["LINE_ID"])
+            rel_out = f"tasks/out/S8-line-{lid}.json"
+            mapping.setdefault("WRITER", f"python -X utf8 scripts/issues/out_writer.py --run {shown} {rel_out} --task {lid}")
+            mapping.setdefault("VALIDATE", f"python -X utf8 scripts/issues/validate_out.py --run {shown} {rel_out} --task {lid} --mark-done")
         tpl = (ROOT / "templates" / "prompts" / f"{name}.md").read_text(encoding="utf-8")
         for k, v in mapping.items():
             tpl = tpl.replace("{{" + k + "}}", str(v))
@@ -639,6 +644,52 @@ class Host:
                     q["_launched"] = wave
                 dump(f, lw)
         return lines
+
+    def launch_fast_units(self, unit_nos, wave=1):
+        """按块解锁速审读者（Phase 2 E5）：只把指定编号且尚未发出的块立刻发出，合入 lines_wave{wave}.json。
+        deep 档下覆盖某块段落的 S4 组全部交卷时即可单独解锁该块，不必等全文 S4 全交齐。"""
+        units = self.fast_units()
+        if not units:
+            return []
+        want = {int(x) for x in (unit_nos or []) if 1 <= int(x) <= len(units)}
+        if not want:
+            return []
+        issued = {ln.get("unit") for f in self.odir.glob("lines_wave*.json")
+                  for ln in (load(f, {}) or {}).get("lines") or []}
+        part = [(no, units[no - 1]) for no in sorted(want) if no not in issued]
+        if not part:
+            return []
+        b = self.budget()
+        nxt = self._next_line_no()
+        scope = load(self.odir / "scope.json", {}) or {}
+        deadline = (_dt.datetime.now() + _dt.timedelta(minutes=int(b.get("deadline_min", 22)))).isoformat(timespec="seconds")
+        dl = load(self.odir / "deadline.json", {}) or {}
+        wf = self.odir / f"lines_wave{wave}.json"
+        lw = load(wf, None)
+        existing_lines = list((lw or {}).get("lines") or [])
+        new_lines = []
+        for no, u in part:
+            lid = f"L{nxt:02d}"
+            nxt += 1
+            x = {"line_id": lid, "wave": wave, "source": "章节通读", "unit": no, "n_units": len(units), "_fast": True,
+                 "title": f"通读第 {no} 块：" + "、".join(u["chapters"][:4]) + ("…" if len(u["chapters"]) > 4 else ""),
+                 "chapters": u["chapters"], "range_pids": u["pids"], "n_paras": len(u["pids"]),
+                 "n_chars": u["n_chars"], "n_tables": u["n_tables"], "deadline": deadline,
+                 "phase1_related": self._unit_issues(u)}
+            new_lines.append(x)
+            dl[lid] = deadline
+            self._write_fast(x, u, scope)
+        all_lines = existing_lines + new_lines
+        now_issued = issued | {no for no, _ in part}
+        rest = [(i + 1, u) for i, u in enumerate(units) if (i + 1) not in now_issued]
+        dump(self.odir / "deadline.json", dl)
+        dump(wf, {
+            "wave": wave, "fast": True, "generated_at": (lw or {}).get("generated_at") or now(),
+            "doc_scope": scope, "deadline": deadline, "n_units": len(units), "lines": all_lines,
+            "queued": [{"unit": no, "n_paras": len(u["pids"]), "n_tables": u["n_tables"],
+                        "title": f"第 {no} 块：" + "、".join(u["chapters"][:4]) + ("…" if len(u["chapters"]) > 4 else "")}
+                       for no, u in rest]})
+        return new_lines
 
     def _render_fast(self, x, u, scope):
         b = self.budget()

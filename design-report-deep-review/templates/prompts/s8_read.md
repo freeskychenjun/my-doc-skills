@@ -37,6 +37,7 @@
 ## 工具（只通过它们看原文，不凭记忆下结论）
 `{{TOOL}} <命令>`
 在项目根目录 `{{ROOT}}` 下执行，整条照抄（运行目录两边的引号要保留，别改写成别的形式）。
+- **`batch`（推荐，省轮次）**：stdin 传 JSON 数组一次执行多条查询（每条仍按预算计步），如 `[{"tool":"search","terms":["汛限水位"]},{"tool":"table","tid":"T012"}]`。通读本块后把多条核对攒成 2–3 次 `batch` 查完，大幅减少来回等待。
 - `search 词1 词2 [--regex] [--chapter 关键字] [--max N]`：全文检索，覆盖表格，返回段落号或表号
 - `read P0120 P0140`：读段落区间（不带终点会一路读 25 段；只读一段写 `read P0120 P0120`）
 - `table T012 [--from N --rows N]`：读表格的一段行
@@ -89,7 +90,8 @@
 没查出值得报的问题，`outcome` 记 `none`——这是正常结果。
 
 ## 输出
-写到 `<out>/tasks/out/S8-line-{{LINE_ID}}.json`（`<out>` 即 `{{OUT}}`）。**先写出骨架，之后每写完 1 条发现就整体重写一次文件**，不要等到最后一次性写。
+写到 `<out>/tasks/out/S8-line-{{LINE_ID}}.json`（`<out>` 即 `{{OUT}}`）。先用 `{{WRITER}} init` 落骨架，之后每完成 3–4 条发现调用 `{{WRITER}} append` 增量追加（自动刷新进度心跳，无需整文件重写）。全部写完后跑校验命令自动写完成标记：
+`{{VALIDATE}}`
 
 ```json
 {"line_id": "{{LINE_ID}}", "outcome": "finding|none|unfinished", "read_until": "读到哪一段（段落号）",

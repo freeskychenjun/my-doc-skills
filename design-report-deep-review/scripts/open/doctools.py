@@ -66,7 +66,11 @@ class Run:
     def __init__(self, run: Path):
         self.run = Path(run)
         self.doc = load(self.run / "extract" / "doc.json", {}) or {}
-        self.meta = load(self.run / "extract" / "meta.json", {}) or {}
+        self._meta = None
+        self._facts = None
+        self._calc = None
+        self._issues = None
+        self._units = None
         self.paras = self.doc.get("paragraphs", []) or []
         self.tables = self.doc.get("tables", []) or []
         # 表题写在表格首行时抽取会挂错题名（doc_text.table_caption）：任务书、table 命令、按表号找表都以首行为准
@@ -79,10 +83,56 @@ class Run:
         self.table_before = {}
         for t in self.tables:
             self.table_before.setdefault(t.get("para_idx_before"), []).append(t["tid"])
-        self.facts = load(self.run / "facts" / "facts.json", [])
-        self.calc = load(self.run / "calc" / "calc_checks.json", [])
-        self.issues = load(self.run / "issues.json", [])
-        self.units = load(self.run / "extract" / "number_units.json", [])
+
+    @property
+    def meta(self):
+        if self._meta is None:
+            self._meta = load(self.run / "extract" / "meta.json", {}) or {}
+        return self._meta
+
+    @meta.setter
+    def meta(self, v):
+        self._meta = v
+
+    @property
+    def facts(self):
+        if self._facts is None:
+            self._facts = load(self.run / "facts" / "facts.json", []) or []
+        return self._facts
+
+    @facts.setter
+    def facts(self, v):
+        self._facts = v
+
+    @property
+    def calc(self):
+        if self._calc is None:
+            self._calc = load(self.run / "calc" / "calc_checks.json", []) or []
+        return self._calc
+
+    @calc.setter
+    def calc(self, v):
+        self._calc = v
+
+    @property
+    def issues(self):
+        if self._issues is None:
+            self._issues = load(self.run / "issues.json", []) or []
+        return self._issues
+
+    @issues.setter
+    def issues(self, v):
+        self._issues = v
+
+    @property
+    def units(self):
+        if self._units is None:
+            self._units = load(self.run / "extract" / "number_units.json", []) or []
+        return self._units
+
+    @units.setter
+    def units(self, v):
+        self._units = v
 
     # ---- 章节 ----
     def chapters(self):
@@ -498,10 +548,20 @@ def _norm_code(s):
     return re.sub(r"[\s—–\-_·.]", "", str(s or "")).upper()
 
 
+_REFS_CACHE = None
+
+
+def _references_index():
+    global _REFS_CACHE
+    if _REFS_CACHE is None:
+        _REFS_CACHE = load(ROOT / "references" / "references_index.json", {}) or {}
+    return _REFS_CACHE
+
+
 def tool_refs(terms, max_hits=20):
     """在标准、法规清单里按关键词找（编号或名称里包含每个词）。清单只有编号与名称、没有条文全文（见 references/）。
     S6 查证要核对候选里写的标准编号和名称对不对得上：以前要通读 15 万字的两个 Markdown，现在一条命令。"""
-    idx = load(ROOT / "references" / "references_index.json", {}) or {}
+    idx = _references_index()
     out = []
     for kind, key in (("standard", "standards"), ("law", "laws")):
         for r in idx.get(key) or []:
@@ -587,6 +647,136 @@ def tool_evidence(R: Run, locs=None, chapter=None):
                      for c in R.calc if any(x in pids for x in (c.get("loc") or []))][:20]}
 
 
+def _extract_hits(tool, res):
+    if isinstance(res, list):          # search（每词一组命中）或 evidence --loc（每定位一条）
+        return sorted({h for item in res if isinstance(item, dict)
+                       for h in [item.get("loc")] + [x.get("loc") for x in item.get("hits") or []] if h})
+    if isinstance(res, dict) and tool == "refs":     # 标准/法规清单：命中的是编号，不是定位
+        return [h.get("code") for h in res.get("hits") or [] if h.get("code")]
+    if isinstance(res, dict):        # read / table
+        hits = {h for x in res.get("items") or [] for h in (x.get("loc"), x.get("table")) if h}
+        if res.get("loc"):
+            hits.add(res["loc"])
+        for tb in res.get("tables") or []:
+            if isinstance(tb, dict) and tb.get("loc"):
+                hits.add(tb["loc"])
+        return sorted(hits)
+    return []
+
+
+def _as_str_list(v):
+    if isinstance(v, (list, tuple)):
+        return [str(x) for x in v if str(x).strip()]
+    if v not in (None, ""):
+        return [str(v)]
+    return []
+
+
+def _resolve_chapter(R: Run, chapter):
+    if not chapter:
+        return None
+    if isinstance(chapter, dict):
+        return chapter
+    hits = R.find_chapters(str(chapter))
+    return hits[0] if hits else None
+
+
+def _run_one(run_path, line, tool, op, R_box):
+    """执行单条工具调用并记轨迹。R_box=[Run|None] 按需懒创建，refs/calc 不读 doc.json。"""
+    def get_R():
+        if R_box[0] is None:
+            R_box[0] = Run(run_path)
+        return R_box[0]
+
+    args = {}
+    if tool == "map":
+        ch = op.get("chapter")
+        res = tool_map(get_R(), ch)
+        if ch:
+            args["chapter"] = ch
+    elif tool == "search":
+        terms = _as_str_list(op.get("terms") or op.get("term") or op.get("q"))
+        if not terms:
+            return {"error": "search 需要 terms"}
+        regex = bool(op.get("regex", False))
+        ch = op.get("chapter")
+        mx = int(op.get("max", 20))
+        R = get_R()
+        res = tool_search(R, terms, regex, _resolve_chapter(R, ch), mx)
+        args = {"terms": terms, **({"regex": True} if regex else {}), **({"chapter": ch} if ch else {})}
+    elif tool == "read":
+        fp = op.get("from_pid") or op.get("from") or op.get("start") or op.get("pid")
+        tp = op.get("to_pid") or op.get("to") or op.get("end")
+        if not fp:
+            return {"error": "read 需要 from_pid"}
+        mx = int(op.get("max", 25))
+        res = tool_read(get_R(), str(fp), str(tp) if tp else None, mx)
+        args = {"from_pid": str(fp), **({"to_pid": str(tp)} if tp else {})}
+    elif tool == "table":
+        tid = op.get("tid") or op.get("num") or op.get("table")
+        if not tid:
+            return {"error": "table 需要 tid 或表号"}
+        rows = int(op.get("rows", 60))
+        rf = int(op.get("row_from", op.get("from", 0)))
+        s_tid = str(tid).strip()
+        R = get_R()
+        res = (tool_table_by_num(R, s_tid, rows, rf) if CAPTION_NUM_RE.match(s_tid)
+               else tool_table(R, s_tid, rows, rf))
+        args = {"tid": s_tid}
+    elif tool == "calc":
+        formula = op.get("formula") or op.get("expr")
+        inputs = op.get("inputs")
+        res = tool_calc(formula, inputs, op.get("stated"), op.get("unit"))
+        if formula:
+            args["formula"] = str(formula)
+    elif tool == "refs":
+        terms = _as_str_list(op.get("terms") or op.get("term") or op.get("q"))
+        if not terms:
+            return {"error": "refs 需要 terms"}
+        mx = int(op.get("max", 20))
+        res = tool_refs(terms, mx)
+        args = {"terms": terms}
+    elif tool == "evidence":
+        locs = _as_str_list(op.get("loc") or op.get("locs"))
+        ch = op.get("chapter")
+        res = tool_evidence(get_R(), locs or None, ch)
+        if locs:
+            args["loc"] = locs
+        if ch:
+            args["chapter"] = ch
+    else:
+        return {"error": f"不支持的 batch 子命令：{tool}"}
+
+    hits = _extract_hits(tool, res)
+    _log(run_path, {"line": line, "step": steps_used(run_path, line) + 1,
+                    "tool": tool, "args": args, "hit": hits[:12], "n": len(hits)})
+    return res
+
+
+def tool_batch(run_path, line, ops):
+    """在单进程内顺序执行多条查证调用：只加载一次 doc.json，每条仍受预算/截止时刻守卫并单独记轨迹。"""
+    if not isinstance(ops, list):
+        return {"error": "batch 输入必须是 JSON 数组，每项形如 {\"tool\":\"search\",\"terms\":[\"词\"]}"}
+    results = []
+    R_box = [None]
+    stopped = False
+    for i, op in enumerate(ops):
+        if not isinstance(op, dict):
+            results.append({"i": i, "tool": "", "error": "条目不是 JSON 对象"})
+            continue
+        tool = str(op.get("tool") or "").strip().lower()
+        err = guard(run_path, line)
+        if err:
+            results.append({"i": i, "tool": tool, "error": err})
+            stopped = True
+            break
+        res = _run_one(run_path, line, tool, op, R_box)
+        results.append({"i": i, "tool": tool, "result": res})
+    return {"executed": len(results), "requested": len(ops),
+            **({"stopped_by_guard": True} if stopped else {}),
+            "results": results}
+
+
 def main():
     for s in (sys.stdout, sys.stderr):
         try:
@@ -608,6 +798,9 @@ def main():
     c.add_argument("--stated"); c.add_argument("--unit")
     e = sub.add_parser("evidence"); e.add_argument("--loc", nargs="+"); e.add_argument("--chapter")
     f = sub.add_parser("refs"); f.add_argument("terms", nargs="+"); f.add_argument("--max", type=int, default=20)
+    b = sub.add_parser("batch", help="一次执行多条查证（从 stdin / --file / --queries 读 JSON 数组）")
+    b.add_argument("--file", default="", help="查询数组 JSON 文件")
+    b.add_argument("--queries", default="", help="内联 JSON 数组字符串")
     st = sub.add_parser("stop"); st.add_argument("--outcome", required=True, choices=STOP_OUTCOMES); st.add_argument("--reason", default="")
     a = ap.parse_args()
 
@@ -615,39 +808,24 @@ def main():
         _log(a.run, {"line": a.line, "event": "stop", "outcome": a.outcome, "reason": a.reason})
         print(json.dumps({"ok": True, "line": a.line, "outcome": a.outcome}, ensure_ascii=False))
         return 0
+    if a.tool == "batch":
+        try:
+            raw = (Path(a.file).read_text(encoding="utf-8-sig") if a.file else
+                   a.queries if a.queries else sys.stdin.read()).strip()
+            ops = json.loads(raw) if raw else []
+        except Exception as ex:
+            print(json.dumps({"error": f"batch 输入不是合法 JSON：{ex}"}, ensure_ascii=False))
+            return 1
+        res = tool_batch(a.run, a.line, ops)
+        print(json.dumps(res, ensure_ascii=False, indent=None if a.compact else 1))
+        return 0
     err = guard(a.run, a.line)
     if err:
         print(json.dumps(err, ensure_ascii=False))
         return 0
-    R = Run(a.run)
-    if a.tool == "map":
-        res = tool_map(R, a.chapter)
-    elif a.tool == "search":
-        res = tool_search(R, a.terms, a.regex, a.chapter, a.max)
-    elif a.tool == "read":
-        res = tool_read(R, a.from_pid, a.to_pid, a.max)
-    elif a.tool == "table":
-        res = (tool_table_by_num(R, a.tid, a.rows, a.row_from) if CAPTION_NUM_RE.match(str(a.tid).strip())
-               else tool_table(R, a.tid, a.rows, a.row_from))
-    elif a.tool == "calc":
-        res = tool_calc(a.formula, a.inputs, a.stated, a.unit)
-    elif a.tool == "refs":
-        res = tool_refs(a.terms, a.max)
-    else:
-        res = tool_evidence(R, a.loc, a.chapter)
-    # 轨迹里记本次调用触达的定位：read 的条目里段落用 loc、表用 table（溪山试点：原写法把 None 混进集合，
-    # 区间里一夹表就在记步之前抛 TypeError，调查员读整节时反复踩到）
-    if isinstance(res, list):          # search（每词一组命中）或 evidence --loc（每定位一条）
-        hits = sorted({h for item in res if isinstance(item, dict)
-                       for h in [item.get("loc")] + [x.get("loc") for x in item.get("hits") or []] if h})
-    elif isinstance(res, dict) and a.tool == "refs":     # 标准/法规清单：命中的是编号，不是定位
-        hits = [h.get("code") for h in res.get("hits") or [] if h.get("code")]
-    elif isinstance(res, dict):        # read
-        hits = sorted({h for x in res.get("items") or [] for h in (x.get("loc"), x.get("table")) if h})
-    else:
-        hits = []
-    args = {k: v for k, v in vars(a).items() if k in ("terms", "regex", "chapter", "from_pid", "to_pid", "tid", "loc", "formula") and v}
-    _log(a.run, {"line": a.line, "step": steps_used(a.run, a.line) + 1, "tool": a.tool, "args": args, "hit": hits[:12], "n": len(hits)})
+    R_box = [None]
+    op = {k: v for k, v in vars(a).items() if k not in ("run", "line", "compact", "tool")}
+    res = _run_one(a.run, a.line, a.tool, op, R_box)
     # --compact：一行 JSON。子代理一轮读几十段时，indent=1 的换行与空格要占掉三四成 token
     print(json.dumps(res, ensure_ascii=False, indent=None if a.compact else 1))
     return 0

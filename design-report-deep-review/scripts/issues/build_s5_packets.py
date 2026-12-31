@@ -26,6 +26,13 @@ if str(HERE) not in sys.path:
 
 import semantic_collect as sc  # noqa: E402
 from doc_text import table_caption  # noqa: E402
+from packet_helpers import (  # noqa: E402
+    _ref_key,
+    cited_evidence,
+    dedupe_batch_refs,
+    prefetch_missing_search,
+    prefetch_refs,
+)
 
 PARA_MAX = 1500      # 段落全文上限，超出则取引文前后窗口
 WINDOW = 500
@@ -128,16 +135,46 @@ def _table_evidence(doc, tid, quote):
     return ev
 
 
+def _item_effective_bytes(it, seen_refs: set) -> int:
+    """估算一条候选合入本批后新增的字节数：已在 seen_refs 里的共享段落/表格不重复计体积。"""
+    slim = dict(it)
+    for field in ("evidence",):
+        obj = slim.get(field)
+        k = _ref_key(obj)
+        if k:
+            if k in seen_refs:
+                slim[field] = {"ref": k}
+            else:
+                seen_refs.add(k)
+    if isinstance(slim.get("cited"), list):
+        nc = []
+        for obj in slim["cited"]:
+            k = _ref_key(obj)
+            if k:
+                if k in seen_refs:
+                    nc.append({"ref": k})
+                else:
+                    seen_refs.add(k)
+                    nc.append(obj)
+            else:
+                nc.append(obj)
+        slim["cited"] = nc
+    return len(json.dumps(slim, ensure_ascii=False, indent=1).encode("utf-8")) + 64
+
+
 def _chunk(items, max_count, max_bytes=0, min_count=8):
     """按条数切批；给了 max_bytes 时，再加一条就会超且本批已有 min_count 条，也收批。
-    候选的证据长短悬殊：进贤实测同样 32 条的一批，小的 60KB、大的 84KB，耗时 7 分钟对 12 分钟；
-    S6 更明显（88KB 对 184KB，7 分钟对 17 分钟）。只按条数切，最慢的一批决定这一阶段的收尾时间。"""
-    batches, cur, cur_bytes = [], [], 0
+    同批重复出现的段落/表格会抽到 shared_refs，按增量字节估算避免提前拆批。"""
+    batches, cur, cur_bytes, seen_refs = [], [], 0, set()
     for it in items:
-        n = len(json.dumps(it, ensure_ascii=False, indent=1).encode("utf-8")) + 64
+        probe = set(seen_refs)
+        n = _item_effective_bytes(it, probe)
         if cur and (len(cur) >= max_count or (max_bytes and len(cur) >= min_count and cur_bytes + n > max_bytes)):
             batches.append(cur)
-            cur, cur_bytes = [], 0
+            cur, cur_bytes, seen_refs = [], 0, set()
+            n = _item_effective_bytes(it, seen_refs)
+        else:
+            seen_refs = probe
         cur.append(it)
         cur_bytes += n
     if cur:
@@ -184,16 +221,28 @@ def collect_packets(run: Path, files=None):
             loc0 = locs[0]
             ev = (_para_evidence(doc, docidx, loc0, quote) if loc0.startswith('P')
                   else _table_evidence(doc, loc0, quote))
-            packets.append({
+            detail = c.get('detail') or ''
+            suggest = c.get('suggest') or ''
+            cited = cited_evidence(doc, docidx, detail, suggest, {loc0}, _para_evidence, _table_evidence)
+            refs_hits = prefetch_refs(f'{detail}\n{suggest}')
+            search_prev = prefetch_missing_search(doc, detail, quote, c.get('search_terms'))
+            pkt = {
                 'candidate_key': ck, 'task': task_id,
                 'sev': c.get('sev'), 'evi': c.get('evi'), 'confidence': c.get('confidence'),
                 'req_name': c.get('req_name') or '',
                 'loc': locs, 'quote': quote,
-                'detail': c.get('detail') or '', 'suggest': c.get('suggest') or '',
+                'detail': detail, 'suggest': suggest,
                 'evidence': ev,
                 # 引文不在可见范围（多格拼接、跨行等）：复核者必须读完整表格/段落，不能据残表下结论
                 'quote_outside_evidence': not _quote_visible(ev, quote),
-            })
+            }
+            if cited:
+                pkt['cited'] = cited
+            if refs_hits:
+                pkt['refs_hits'] = refs_hits
+            if search_prev:
+                pkt['search_preview'] = search_prev
+            packets.append(pkt)
     return packets, skipped
 
 
@@ -228,7 +277,9 @@ def build(run: Path, batch_size: int = 32, max_bytes: int = S5_MAX_BYTES, increm
         held = len(chunks.pop())
     for b, chunk in enumerate(chunks, len(old_batches) + 1):
         name = f'batch{b:02d}.json'
-        (pdir / name).write_text(json.dumps({'batch': b, 'candidates': chunk}, ensure_ascii=False, indent=1),
+        slim_chunk, shared = dedupe_batch_refs(chunk)
+        payload = {'batch': b, **({'shared_refs': shared} if shared else {}), 'candidates': slim_chunk}
+        (pdir / name).write_text(json.dumps(payload, ensure_ascii=False, indent=1),
                                  encoding='utf-8')
         batches.append({'file': f'tasks/s5_packets/{name}', 'count': len(chunk),
                         'keys': [x['candidate_key'] for x in chunk]})

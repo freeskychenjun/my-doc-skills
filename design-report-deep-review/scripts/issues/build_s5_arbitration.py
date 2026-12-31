@@ -14,6 +14,11 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from packet_helpers import expand_batch_refs  # noqa: E402
+
 
 def load(p, default=None):
     try:
@@ -48,7 +53,7 @@ def read_votes(run: Path, files=None) -> dict:
 def read_packets(run: Path) -> dict:
     packets = {}
     for p in sorted((run / 'tasks' / 's5_packets').glob('batch*.json')):
-        for c in (load(p, {}) or {}).get('candidates', []):
+        for c in expand_batch_refs(load(p, {}) or {}):
             packets[c.get('candidate_key')] = c
     return packets
 
@@ -81,24 +86,28 @@ def conflicts(run: Path, files=None, arbitrated=None) -> list:
         if len({v['decision'] for v in vs}) == 1:
             continue
         c = packets.get(k, {})
-        out.append({
+        item = {
             'candidate_key': k, 'loc': c.get('loc'), 'quote': c.get('quote'),
             'detail': c.get('detail'), 'suggest': c.get('suggest'),
             'sev': c.get('sev'), 'confidence': c.get('confidence'),
             'evidence': c.get('evidence') or {},
             'votes': vs,
-        })
+        }
+        if c.get('cited'):
+            item['cited'] = c['cited']
+        if c.get('refs_hits'):
+            item['refs_hits'] = c['refs_hits']
+        if c.get('search_preview'):
+            item['search_preview'] = c['search_preview']
+        out.append(item)
     return out
 
 
 def build(run: Path):
     out_dir = run / 'tasks' / 'out'
     votes = read_votes(run)   # key -> [(voter, decision, reason, new_sev)]
-    packets = {}
+    packets = read_packets(run)
     pdir = run / 'tasks' / 's5_packets'
-    for p in sorted(pdir.glob('batch*.json')):
-        for c in (load(p, {}) or {}).get('candidates', []):
-            packets[c.get('candidate_key')] = c
     agree, conflict, single = [], [], []
     for k, vs in votes.items():
         decs = {v['decision'] for v in vs}

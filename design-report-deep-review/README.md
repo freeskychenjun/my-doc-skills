@@ -963,3 +963,25 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 - `tests/benchmark/score.py`：按对象/指标/条件/证据位置一对一匹配 `issues.json`，计问题准确率与召回率（分母为零记 N/A 并报原始计数）、错误自动修订数、跨对象误报与待核实数（并列）、耗时与返工量；默认只计 `confirmed`，草稿要显式 `--include-draft` 且输出标“仅观察值”。`tests/test_benchmark.py` 5 项用合成运行目录测计分脚本本身（默认单测不读 `_run/`）。
 - 现版本在 `_run/_benchmark/<报告>` 重跑确定性层后的观察值：骆驼湾、七星跨对象假冲突 0；乐平 3 条条件/部位不同的冲突误报 + 1 条证据不足（设计洪水位）被报为冲突、胜利 2 条原设计 vs 本次复核误报、安徽 3 条不同阶段/版本成果误报、进贤 1 条分项误报；真实冲突（乐平正常蓄水位 152.0、安徽耕地 127/100）均命中；错误自动修订 0。说明 §3.2 解决了跨对象混池，**口径/工况/分项**仍是下一轮要处理的主要误报来源。
 - 计分口径、字段说明、观察值表与待办见 [tests/benchmark/README.md](tests/benchmark/README.md)。
+
+## 32. 耗时二轮工程优化：去轮次浪费 + 证据包去重预取 + 均衡并组与调度去空转（2026-12-31）
+
+在保持全部校审功能、两遍独立复核、数字三检验、质量门禁与金标准口径**零删减**的前提下，针对实测暴露的五类隐性空转分两阶段落地六项纯工程提速（E1–E6）：
+
+### Phase 1（基础设施与证据包：E1–E3）
+
+- **E1 增量追加写盘 + 校验通过自动标 done**：新增 `scripts/issues/out_writer.py`，统一支持 `s4`/`s4_facts`/`s4_calc`/`s4_strong`/`s5`/`arb`/`s6`/`s8line` 的 `init`/`append`（按 key 原地更新/追加、UTF-8 无 BOM 原子写盘，并自动刷新 `tasks/squad/progress/<task_id>.json` 心跳与总条数），消除每 1–2 条整文件重写的 $O(N^2)$ 输出和单独写心跳轮次；`scripts/issues/validate_out.py` 新增 `--mark-done`（仅校验全过 `OK` 时原子写入 `tasks/squad/done/<task_id>.json`，失败绝不写）并补齐 `s4_facts`/`s4_calc`/`s4_strong` 校验。
+- **E2 `doctools` 批量查询 + 懒加载**：`scripts/open/doctools.py` 的 `Run` 改为按需懒加载 `meta`/`facts`/`calc`/`issues`/`units` 并缓存标准法规索引（独立 `refs`/`calc` 不读 `doc.json`）；新增 `batch` 子命令，单进程一次加载执行多条查证，逐条严格执行 `guard` 预算/截止守卫与 `trace.jsonl` 记步。
+- **E3 证据包去重预取 + S4 三模板自包含**：新增 `scripts/issues/packet_helpers.py`，删去 `build_s6_packets.py` 冗余的 `evidence_text` 字段；同批出现 ≥2 次的段落/表格抽至批顶层 `shared_refs`（按增量字节切批，仲裁与 S6 透明还原）；把 `cited`、标准法规命中 `refs_hits` 与缺失类预检索 `search_preview` 前移打入 S5 证据包与仲裁输入；`build_taskbooks.py` 同步把 `S4-facts`、`S4-calc`、`S4-strong-articles` 补齐为内嵌原文上下文 + `doctools batch` + `out_writer` + `validate_out --mark-done`，并更新 7 份提示模板与 `SKILL.md`。
+
+### Phase 2（切组与调度收尾：E4–E6）
+
+- **E4 S4 均衡并组（槽位波次对齐）**：不动 `tasks/chapters/CHxx.json` 切分与 `deep_chapters` 门禁；`build_taskbooks.py` 的 `group_blocks()` 从“3KB 即切”升级为动态规划均衡并组（目标 ~18KB、上限 ≤36KB 且 ≤120 段、轻微优先同章聚合、组数按 4 槽波次对齐消除 `4n+1` 孤立尾波）。54 页 25 块规模从 16 组收敛为均衡的 8 组（2 满波）。
+- **E5 调度去空转 + S8 按块解锁 + S7 并入派单板 + `watch` 提速与防漏派**：
+  - `scripts/squad.py`：认领后仍有空闲槽位时提前冲刷积压候选（S5 ≥12 条、仲裁 ≥3 条、S6 ≥12 条）；deep 档下覆盖某速审块段落的 S4 组全部交卷即可通过 `s8_host.launch_fast_units()` 单独解锁该块（S4 全交齐后立刻补齐第 1 拨其余块）；支持 `--scope s7` / `--with-s7` 自动派发并回收 S7 分片；`watch`/`wait` 默认轮询间隔从 15s 降至 2s，`next` 新增 `--complete <id>` 合并命令，`watch --bind` 发现仍有未绑定 `runtime_run_id` 的在跑任务时输出 `unbound_running` 告警防漏派。
+  - `scripts/writeback/comment_briefs.py`：`--prepare` 保留汇总任务书的同时自动拆出 1–4 份 `tasks/S7-brief-pNN.md` 分片（带 `validate_out --mark-done`），`--collect` 自动合并分片产出；`validate_out.py` 新增 `s7` 提要校验。
+- **E6 `run.py` 续跑增量复用**：源稿 sha256 与上游配置未变且无 `--golden` 时，`--semantic-collect` / S7 收尾重跑自动复用已有 `extract/`、确定性证据、`facts/`、`calc/`（有新计算命题时自动重算）、`polish/final.json` 与 `tasks/`，并在 `run_config.json` 的 `last_run.reused_steps` 中记录；新增 `--force-rerun` 强制全量重算。
+
+### 验证
+
+- 新增 `tests/test_phase1_speed.py`（8 项）与 `tests/test_phase2_speed.py`（7 项），全量默认单测 **262 项 OK**（48.65s，含隔离守卫 `test_suite_isolation`）；山许产物级回归 `tests/shanxu_product_regression.py` **PASS**（未登记差异 0 处）。端到端真实报告墙钟降幅与召回对照待下一份真实报告实测补充。

@@ -586,8 +586,9 @@ class SquadLeaseTests(unittest.TestCase):
         a = next(x for x in r["assignments"] if x["task_id"] == "S5-pass1-b01")
         prompt = a["prompt"]
         self.assertIn("开工第一件事", prompt)
-        self.assertIn("每完成 1–2 条", prompt)
+        self.assertIn("out_writer.py", prompt)
         self.assertIn("进度心跳文件", prompt)
+        self.assertIn("--mark-done", prompt)
         self.assertIn("已覆盖 1/3 个 key", prompt)
         self.assertIn("K2", prompt)
         self.assertIn("保留已有条目", prompt)

@@ -31,12 +31,19 @@ if str(HERE) not in sys.path:
 
 import semantic_collect as sc  # noqa: E402
 from build_s5_packets import _chunk, _para_evidence, _table_evidence  # noqa: E402
-from doc_text import table_caption  # noqa: E402
+from packet_helpers import (  # noqa: E402
+    CITED_MAX,
+    PID_RE,
+    TID_RE,
+    TNUM_RE,
+    cited_evidence,
+    cited_refs,
+    dedupe_batch_refs,
+    expand_batch_refs,
+    prefetch_missing_search,
+    prefetch_refs,
+)
 
-PID_RE = re.compile(r'(?<![A-Za-z0-9])P(\d{1,4})(?!\d)')
-TID_RE = re.compile(r'(?<![A-Za-z0-9])T(\d{1,4})(?!\d)')
-TNUM_RE = re.compile(r'表\s*(\d+(?:\.\d+)+)')
-CITED_MAX = 10          # 每条候选最多打包多少个被引用的段落/表格
 S6_MAX_BYTES = 110 * 1024   # 一批证据包的字节数上限（到了就收批，见 build_s5_packets._chunk）
 
 
@@ -48,53 +55,11 @@ def load(p, default=None):
 
 
 def _cited_refs(doc, text, exclude):
-    """从 detail/suggest 文本里找出被引用的段落号与表格号，返回 [('P', pid) | ('T', tid)]，去重保序。"""
-    out, seen = [], set(exclude)
-    for m in PID_RE.finditer(text or ''):
-        pid = f'P{int(m.group(1)):04d}'
-        if pid not in seen:
-            seen.add(pid)
-            out.append(('P', pid))
-    tids = {str(t.get('tid')) for t in (doc.get('tables') or [])}
-    for m in TID_RE.finditer(text or ''):
-        tid = f'T{int(m.group(1)):03d}'
-        if tid not in seen and tid in tids:
-            seen.add(tid)
-            out.append(('T', tid))
-    # 按表号引用：同一张表跨页拆成多个表体时 caption_num 相同，全部带上（表题写在表格首行时以首行为准）
-    nums = defaultdict(list)
-    for t in (doc.get('tables') or []):
-        num = table_caption(t)[1]
-        if num:
-            nums[num].append(t.get('tid'))
-    for m in TNUM_RE.finditer(text or ''):
-        num = m.group(1)
-        hit = nums.get(num)
-        if not hit:          # 表号可能带前缀（如 “表4.3.3  溪山水库…”），退化为前缀匹配且唯一时才认
-            cands = {v for k, vs in nums.items() if k.startswith(num) for v in vs}
-            hit = sorted(cands) if len(cands) == 1 else []
-        for tid in hit:
-            if tid not in seen:
-                seen.add(tid)
-                out.append(('T', tid))
-    return out
+    return cited_refs(doc, text, exclude)
 
 
 def _cited_evidence(doc, docidx, detail, suggest, loc0):
-    refs = _cited_refs(doc, f'{detail or ""}\n{suggest or ""}', {loc0})
-    out = []
-    for kind, ref in refs[:CITED_MAX]:
-        if kind == 'P':
-            ev = _para_evidence(doc, docidx, ref, None)
-            if not ev.get('text') and ev.get('note') == '段落不存在':
-                out.append({'pid': ref, 'note': '候选引用的段落号在文档中不存在'})
-                continue
-            out.append({'pid': ref, 'section': ev.get('section') or '', 'text': ev.get('text') or ''})
-        else:
-            ev = _table_evidence(doc, ref, None)
-            out.append({'tid': ref, 'caption': ev.get('caption') or '', 'grid': ev.get('grid') or [],
-                        **({'note': ev['note']} if ev.get('note') else {})})
-    return out
+    return cited_evidence(doc, docidx, detail, suggest, {loc0}, _para_evidence, _table_evidence)
 
 
 def collect_items(run: Path, min_confidence: float = 0.0, only=None, files=None):
@@ -129,7 +94,7 @@ def collect_items(run: Path, min_confidence: float = 0.0, only=None, files=None)
                     arb[e['candidate_key']] = (str(e.get('decision') or '').lower(), str(e.get('reason') or ''))
     packets = {}
     for p in sorted((run / 'tasks' / 's5_packets').glob('batch*.json')):
-        for c in (load(p, {}) or {}).get('candidates', []):
+        for c in expand_batch_refs(load(p, {}) or {}):
             packets[c.get('candidate_key')] = c
     items, unresolved, low_conf = [], [], []
     for k, vs in votes.items():
@@ -152,19 +117,22 @@ def collect_items(run: Path, min_confidence: float = 0.0, only=None, files=None)
             continue
         ev = c.get('evidence') or {}
         loc0 = (c.get('loc') or [''])[0]
-        if ev.get('kind') == 'table':
-            evidence_text = json.dumps(ev.get('grid') or [], ensure_ascii=False)
-        else:
-            evidence_text = ev.get('text') or ''
-        items.append({
+        cited = c.get('cited') if 'cited' in c else _cited_evidence(doc, docidx, c.get('detail'), c.get('suggest'), loc0)
+        refs_hits = c.get('refs_hits') if 'refs_hits' in c else prefetch_refs(f"{c.get('detail') or ''}\n{c.get('suggest') or ''}")
+        search_prev = c.get('search_preview') if 'search_preview' in c else prefetch_missing_search(doc, c.get('detail') or '', c.get('quote') or '')
+        item = {
             'candidate_key': k, 'loc': c.get('loc'), 'quote': c.get('quote'),
             'detail': c.get('detail'), 'suggest': c.get('suggest'),
             'sev': c.get('sev'), 'req_name': c.get('req_name'), 'confidence': c.get('confidence'),
-            'evidence_text': evidence_text,
             'evidence': ev,
-            'cited': _cited_evidence(doc, docidx, c.get('detail'), c.get('suggest'), loc0),
+            'cited': cited or [],
             's5': {'decision': dec, 'reason': reason},
-        })
+        }
+        if refs_hits:
+            item['refs_hits'] = refs_hits
+        if search_prev:
+            item['search_preview'] = search_prev
+        items.append(item)
     return items, unresolved, low_conf
 
 
@@ -191,7 +159,9 @@ def build(run: Path, batch_size: int = 24, min_confidence: float = 0.0, only=Non
         held = len(chunks.pop())
     for b, chunk in enumerate(chunks, len(old_batches) + 1):
         name = f'batch{b:02d}.json'
-        (pdir / name).write_text(json.dumps({'batch': b, 'candidates': chunk}, ensure_ascii=False, indent=1),
+        slim_chunk, shared = dedupe_batch_refs(chunk)
+        payload = {'batch': b, **({'shared_refs': shared} if shared else {}), 'candidates': slim_chunk}
+        (pdir / name).write_text(json.dumps(payload, ensure_ascii=False, indent=1),
                                  encoding='utf-8')
         batches.append({'file': f'tasks/s6_packets/{name}', 'count': len(chunk),
                         'keys': [x['candidate_key'] for x in chunk]})

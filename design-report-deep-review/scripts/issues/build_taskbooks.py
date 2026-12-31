@@ -46,7 +46,11 @@ for _s in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-MIN_TASK_BYTES = 3 * 1024      # 不足 3KB 的章节块并入相邻块
+MIN_TASK_BYTES = 3 * 1024       # 极小块下限（兼容旧口径）
+TARGET_TASK_BYTES = 18 * 1024   # 目标单组 JSON 字节数（约 45–70 段，避免过碎导致固定开销放大）
+MAX_TASK_BYTES = 36 * 1024      # 并组上限（单块本身超限时独立成组）
+MAX_TASK_PARAS = 120            # 并组段落数上限（远低于 400 段硬限，保住模型注意力精度）
+DEFAULT_SLOTS = 4
 BODY_TABLE_ROWS, BODY_CELL_MAX, BODY_MAX_CHARS = 12, 40, 60000
 STRONG_CAT = "强制性条文检查"
 
@@ -84,21 +88,106 @@ def json_bytes(obj) -> int:
     return len(json.dumps(obj, ensure_ascii=False, indent=1).encode("utf-8"))
 
 
-def group_blocks(blocks):
-    """把章节块并成任务组：攒到 MIN_TASK_BYTES 就收一组；最后一组太小的并进前一组。
-    返回 [[block, …], …]，保持文档顺序，每块恰好属于一组。"""
-    groups, cur, cur_bytes = [], [], 0
-    for b in blocks:
-        if cur and cur_bytes >= MIN_TASK_BYTES:
-            groups.append(cur)
-            cur, cur_bytes = [], 0
-        cur.append(b)
-        cur_bytes += int(b.get("json_bytes") or 0)
-    if cur:
-        groups.append(cur)
-    if len(groups) > 1 and sum(int(b.get("json_bytes") or 0) for b in groups[-1]) < MIN_TASK_BYTES:
-        groups[-2].extend(groups.pop())
-    return groups
+def _min_feasible_groups(sizes: list[int], paras: list[int], max_bytes: int, max_paras: int) -> int:
+    """按上限贪心估算最少需要分成多少连续组（保证 DP 目标组数可行）。"""
+    cnt, cur_b, cur_p = 0, 0, 0
+    for b, p in zip(sizes, paras):
+        if cnt > 0 and ((max_bytes and cur_b + b > max_bytes) or (max_paras and cur_p + p > max_paras)):
+            cnt += 1
+            cur_b, cur_p = b, p
+        else:
+            if cnt == 0:
+                cnt = 1
+            cur_b += b
+            cur_p += p
+    return max(1, cnt)
+
+
+def _choose_group_count(n: int, total_b: int, total_p: int, k_min: int,
+                        slots: int, target_bytes: int, max_bytes: int, max_paras: int) -> int:
+    """确定均衡并组的目标组数：在上限约束下逼近 target_bytes，并按 slots 对齐减少 1 个任务的尾部波次。"""
+    if n <= 1 or total_b <= MIN_TASK_BYTES:
+        return 1
+    k = max(k_min, int(round(total_b / max(1, target_bytes))))
+    if total_b >= 4 * MIN_TASK_BYTES:
+        k = max(k, 2)
+    k = min(n, max(1, k))
+    if slots >= 2 and n >= slots and k > slots:
+        rem = k % slots
+        # 4n+1 的孤立尾波（如 5/9/13/17）：在不逼近上限时收拢到 4n，直接省掉一整波墙钟
+        if rem == 1 and k - 1 >= k_min:
+            if total_b / (k - 1) <= max_bytes * 0.92 and (not total_p or total_p / (k - 1) <= max_paras * 0.92):
+                k -= 1
+        # 4n-1（如 7/11/15）：若每组仍有足够体量，扩成 4n 填满本波空槽、降低单任务长度
+        elif rem == slots - 1 and k + 1 <= n and total_b / (k + 1) >= 2 * MIN_TASK_BYTES:
+            k += 1
+    return max(k_min, min(n, k))
+
+
+def group_blocks(blocks, slots: int = DEFAULT_SLOTS, target_bytes: int = TARGET_TASK_BYTES,
+                 max_bytes: int = MAX_TASK_BYTES, max_paras: int = MAX_TASK_PARAS):
+    """把章节块按文档顺序均衡并成 S4 任务组（Phase 2 E4）：
+      * 保持文档顺序、每块恰好属于一组（不动 CHxx.json，deep_chapters 门禁口径不变）；
+      * 目标单组 ~18KB / 45–70 段，上限 ≤36KB 且 ≤120 段（单块本身超限则独立成组）；
+      * 组数尽量按并发槽位（默认 4）波次对齐，消除 1 个任务的孤立尾波；
+      * 动态规划最小化各组体量方差，并轻微优先在同级一级章边界断开。
+    返回 [[block, …], …]。"""
+    n = len(blocks)
+    if n == 0:
+        return []
+    if n == 1:
+        return [list(blocks)]
+    sizes = [max(1, int(b.get("json_bytes") or 0)) for b in blocks]
+    paras = [int(b.get("paragraph_count") or len(b.get("paragraphs") or [])) for b in blocks]
+    tops = [str((b.get("heading_path") or [""])[0]) for b in blocks]
+    total_b, total_p = sum(sizes), sum(paras)
+    k_min = _min_feasible_groups(sizes, paras, max_bytes, max_paras)
+    k_start = _choose_group_count(n, total_b, total_p, k_min, slots, target_bytes, max_bytes, max_paras)
+
+    pref_b = [0]
+    pref_p = [0]
+    pref_sw = [0]   # 前缀一级章切换次数（鼓励同章相邻小节留在同组）
+    for i in range(n):
+        pref_b.append(pref_b[-1] + sizes[i])
+        pref_p.append(pref_p[-1] + paras[i])
+        pref_sw.append(pref_sw[-1] + (1 if i > 0 and tops[i] and tops[i - 1] and tops[i] != tops[i - 1] else 0))
+
+    INF = float("inf")
+    for k in range(k_start, n + 1):
+        ideal = total_b / float(k)
+        dp = [[INF] * (n + 1) for _ in range(k + 1)]
+        prev = [[-1] * (n + 1) for _ in range(k + 1)]
+        dp[0][0] = 0.0
+        for g in range(1, k + 1):
+            for j in range(g, n - (k - g) + 1):
+                best_cost, best_i = INF, -1
+                for i in range(g - 1, j):
+                    if dp[g - 1][i] == INF:
+                        continue
+                    gb = pref_b[j] - pref_b[i]
+                    gp = pref_p[j] - pref_p[i]
+                    if j - i > 1:
+                        if max_bytes and gb > max_bytes:
+                            continue
+                        if max_paras and gp > max_paras:
+                            continue
+                    imbalance = ((gb - ideal) / max(ideal, 1.0)) ** 2
+                    switches = pref_sw[j] - pref_sw[i + 1] if j > i + 1 else 0
+                    cost = dp[g - 1][i] + imbalance + 0.08 * switches
+                    if cost < best_cost:
+                        best_cost, best_i = cost, i
+                dp[g][j] = best_cost
+                prev[g][j] = best_i
+        if dp[k][n] < INF:
+            cuts = []
+            cur = n
+            for g in range(k, 0, -1):
+                p = prev[g][cur]
+                cuts.append((p, cur))
+                cur = p
+            cuts.reverse()
+            return [list(blocks[a:b]) for a, b in cuts]
+    return [[b] for b in blocks]
 
 
 def shown_run(run: Path) -> str:
@@ -110,7 +199,44 @@ def shown_run(run: Path) -> str:
 
 
 def validate_cmd(run: Path, task_id: str, output_rel: str) -> str:
-    return f'python -X utf8 scripts/issues/validate_out.py --run {shown_run(run)} {output_rel} --task {task_id}'
+    return f'python -X utf8 scripts/issues/validate_out.py --run {shown_run(run)} {output_rel} --task {task_id} --mark-done'
+
+
+def writer_cmd(run: Path, task_id: str, output_rel: str) -> str:
+    return f'python -X utf8 scripts/issues/out_writer.py --run {shown_run(run)} {output_rel} --task {task_id}'
+
+
+def _loc_snippet(R, loc: str, limit: int = 320) -> str:
+    loc = str(loc or "").strip()
+    if loc in R.by_pid:
+        p = R.by_pid[loc]
+        sec = str(p.get("section") or "").split(" / ")[-1]
+        t = str(p.get("text") or "").replace("\n", " ").strip()
+        if len(t) > limit:
+            t = t[:limit] + "…"
+        return f"[{loc}" + (f" {sec}" if sec else "") + f"] {t}"
+    if loc in R.by_tid:
+        tb = R.by_tid[loc]
+        cap = R.table_label(tb)
+        rows = (tb.get("grid") or [])[:4]
+        head = "；".join(" | ".join(str(c or "")[:24] for c in r[:8]) for r in rows)
+        if len(head) > limit:
+            head = head[:limit] + "…"
+        return f"[{loc} {cap}] {head}"
+    return f"[{loc}]（未找到）"
+
+
+def _formula_summary() -> str:
+    fdoc = load(ROOT / "packages" / "hydro" / "formulas.json", {}) or {}
+    items = fdoc.get("formulas") if isinstance(fdoc, dict) else (fdoc if isinstance(fdoc, list) else [])
+    lines = []
+    for f in items or []:
+        if not isinstance(f, dict) or not f.get("id"):
+            continue
+        expr = f.get("expression") or f.get("formula") or ""
+        name = f.get("name") or ""
+        lines.append(f"- `{f['id']}` {name}" + (f"：`{expr}`" if expr else ""))
+    return "\n".join(lines) or "（见 packages/hydro/formulas.json）"
 
 
 def requirements_lines(strong: bool) -> str:
@@ -285,7 +411,8 @@ def main():
 
     def s4_common(tid, out_rel):
         return {"DOC_NAME": doc_name, "ROOT": ROOT.as_posix(), "MIN_CONF": min_conf, "STRONG_NOTE": strong_note,
-                "TOOL": dt.tool_base(run, tid), "VALIDATE": validate_cmd(run, tid, out_rel)}
+                "TOOL": dt.tool_base(run, tid), "WRITER": writer_cmd(run, tid, out_rel),
+                "VALIDATE": validate_cmd(run, tid, out_rel)}
 
     # ---------- fast：旧证据切片 ----------
     if mode == "fast":
@@ -349,6 +476,9 @@ def main():
             "limits": {"paragraphs": CH_MAX_PARAS, "bytes": CH_MAX_BYTES},
             "validation": chv,
             "min_task_bytes": MIN_TASK_BYTES,
+            "target_task_bytes": TARGET_TASK_BYTES,
+            "max_task_bytes": MAX_TASK_BYTES,
+            "max_task_paras": MAX_TASK_PARAS,
             "task_groups": [[b["chapter_id"] for b in g] for g in groups],
             "blocks": [dict({k: b.get(k) for k in
                              ("chapter_id", "title", "heading_path", "role", "split_part",
@@ -358,17 +488,32 @@ def main():
         })
 
     # ---------- 事实卡冲突复核 ----------
+    R_shared = dt.Run(run) if doc.get("paragraphs") else None
     conflicts = [f for f in facts if str(f.get("status", "")).startswith("conflict")]
     if conflicts:
-        lines = ["## 本任务书需复核的冲突字段"]
+        lines = ["## 本任务书需复核的冲突字段（已内嵌各提及处原文上下文）"]
         for f in conflicts:
             cl = "；".join(f"{c.get('raw')}×{c.get('count')} @ {','.join(c.get('locs', [])[:8])}"
                            for c in f.get("clusters", []))
-            lines.append(f"- **{f.get('key')}**（{f.get('unit')}，status={f.get('status')}，policy={f.get('policy')}）：{cl}")
+            lines.append(f"\n### {f.get('key')}（{f.get('unit') or '无单位'}，status={f.get('status')}，policy={f.get('policy')}）")
+            lines.append(f"- 聚类：{cl}")
+            seen_locs = []
+            for m in (f.get("mentions") or [])[:24]:
+                loc = str(m.get("loc") or "")
+                raw = m.get("raw") or m.get("value")
+                cond = m.get("condition") or ""
+                if R_shared and loc and loc not in seen_locs:
+                    seen_locs.append(loc)
+                    lines.append(f"  - 取值 `{raw}`" + (f"（限定：{cond}）" if cond else "") + f" → {_loc_snippet(R_shared, loc, 360)}")
+                else:
+                    sn = str(m.get("snippet") or "").replace("\n", " ")[:220]
+                    lines.append(f"  - 取值 `{raw}` @ {loc}：{sn}")
         tid = "S4-facts"
+        out_rel = f"tasks/out/{tid}.json"
         emit(tid, "s4_fact_review", {
-            "TASK_ID": tid,
-            "OUTPUT_FILE": f"tasks/out/{tid}.json",
+            "TASK_ID": tid, "OUTPUT_FILE": out_rel,
+            "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, tid),
+            "WRITER": writer_cmd(run, tid, out_rel), "VALIDATE": validate_cmd(run, tid, out_rel),
         }, source_note="\n".join(lines))
 
     # ---------- 计算复核 fail 解释 ----------
@@ -380,18 +525,21 @@ def main():
     if fails or pitems:
         lines = []
         if fails:
-            lines += ["## 本任务书需复核的 fail 条目", ""]
+            lines += ["## 本任务书需复核的 fail 条目（已内嵌原文）", ""]
         for c in fails if fails else []:
+            clocs = c.get("loc", []) if isinstance(c.get("loc"), list) else [str(c.get("loc"))]
             lines.append(
-                f"- **{c.get('id')}** `{c.get('rule')}` @ {','.join(c.get('loc', []) if isinstance(c.get('loc'), list) else [str(c.get('loc'))])}："
+                f"- **{c.get('id')}** `{c.get('rule')}` @ {','.join(clocs)}："
                 f"stated={c.get('stated')} expected={c.get('expected')} diff={c.get('diff')}\n"
                 f"  - quote：{str(c.get('quote', ''))[:260]}\n"
                 f"  - detail：{str(c.get('detail') or c.get('reason') or '')[:300]}"
             )
+            if R_shared and clocs:
+                lines.append(f"  - 所在原文：{_loc_snippet(R_shared, clocs[0], 360)}")
         if fails and skips:
             lines += ["", f"另有 {len(skips)} 条 skip（原因类别：{dict(skip_reason)}）。"]
         if pitems:
-            lines += ["", f"## 待复核计算命题（{len(pitems)} 条未处理；完整内容见 `calc/pending_propositions.json`）", "",
+            lines += ["", f"## 待复核计算命题（{len(pitems)} 条未处理；已内嵌原文与候选上下文）", "",
                       "下面每条是计算复核因句内缺输入而跳过的关系。`已有` 是本句抽到的量，`缺` 是公式还缺的输入，"
                       "`候选` 是全文里可能补上的线索——**只是线索**，必须核实同对象同口径（片名/圩型/现状或规划）才能用。", ""]
             for x in pitems[:30]:
@@ -404,27 +552,51 @@ def main():
                     f"- **{x.get('id')}** `{x.get('rule_name')}` @ {','.join(x.get('loc') or [])}"
                     f"（来自 {','.join(x.get('from_calc') or [])}）：已有 {have}；缺 "
                     f"{'、'.join((x.get('missing_labels') or {}).get(v, v) for v in x.get('missing') or [])}"
-                    f"\n  - quote：{str(x.get('quote'))[:200]}"
+                    f"\n  - quote：{str(x.get('quote'))[:220]}"
                     f"\n  - 候选：{cands or '全文无候选'}")
+                if R_shared:
+                    seen_c = set()
+                    for cs in (x.get("candidates") or {}).values():
+                        for c in (cs or [])[:2]:
+                            cl = str(c.get("loc") or "")
+                            if cl and cl not in seen_c:
+                                seen_c.add(cl)
+                                lines.append(f"    - 候选原文：{_loc_snippet(R_shared, cl, 260)}")
             if len(pitems) > 30:
-                lines.append(f"- ……其余 {len(pitems) - 30} 条见文件")
+                lines.append(f"- ……其余 {len(pitems) - 30} 条见 `calc/pending_propositions.json`")
+        lines += ["", "## 可用公式库速查", "", _formula_summary()]
         tid = "S4-calc"
+        out_rel = f"tasks/out/{tid}.json"
         emit(tid, "s4_calc_review", {
-            "TASK_ID": tid, "OUTPUT_FILE": f"tasks/out/{tid}.json",
+            "TASK_ID": tid, "OUTPUT_FILE": out_rel,
+            "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, tid),
+            "WRITER": writer_cmd(run, tid, out_rel), "VALIDATE": validate_cmd(run, tid, out_rel),
         }, source_note="\n".join(lines))
 
     # ---------- 强条逐条对照（仅 --strong-articles yes） ----------
     if strong and "hydro" in packages:
         reqs = load(ROOT / "references" / "requirements.json", []) or []
         mp = [r for r in reqs if r.get("category") == "强制性条文检查"]
-        lines = ["## 11 条强制性条文 id", "", "、".join(f"{r.get('id')}({r.get('name', '')})" for r in mp), ""]
-        lines.append("完整条文原文见 `references/requirements.json`（category=强制性条文检查）。")
+        lines = ["## 11 条强制性条文原文（已内嵌，无需另翻 references/requirements.json）", ""]
+        for r in mp:
+            lines.append(f"- **`{r.get('id')}` {r.get('name', '')}**：{str(r.get('content') or '').strip()}")
+        if R_shared:
+            chs = R_shared.chapters()
+            if chs:
+                lines += ["", "## 文档章节地图（供 batch 定位用）", ""]
+                for ch in chs[:80]:
+                    pids_ch = R_shared.pid_range(ch)
+                    rng = f"{pids_ch[0]}–{pids_ch[-1]}" if pids_ch else "—"
+                    lines.append(f"- L{ch.get('level')} {ch.get('title')}（{rng}，{len(pids_ch)} 段）")
         tid = "S4-strong-articles"
+        out_rel = f"tasks/out/{tid}.json"
         emit(tid, "s4_strong_articles", {
             "TASK_ID": tid, "DOC_NAME": doc_name,
-            "SOURCES": "`extract/doc.json`（整份）、`extract/fulltext.md`、`extract/tables.json`",
+            "SOURCES": "优先用下方查证工具 `batch` 检索/读段，不要通读 `extract/doc.json`",
             "REQUIREMENT_IDS": "、".join(r.get("id", "") for r in mp),
-            "OUTPUT_FILE": f"tasks/out/{tid}.json",
+            "OUTPUT_FILE": out_rel,
+            "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, tid),
+            "WRITER": writer_cmd(run, tid, out_rel), "VALIDATE": validate_cmd(run, tid, out_rel),
         }, source_note="\n".join(lines))
 
     # ---------- S5 / S6 通用任务书 ----------
@@ -434,6 +606,7 @@ def main():
         "CANDIDATES": "`tasks/out/S4-*.json`（先完成 S4 任务书并产出候选后填写）",
         "OUTPUT_FILE": s5_out,
         "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, "S5-cross-verify"),
+        "WRITER": writer_cmd(run, "S5-cross-verify", s5_out),
         "VALIDATE": validate_cmd(run, "S5-cross-verify", s5_out),
     })
     emit("S6-verify", "s6_verify", {
@@ -441,6 +614,7 @@ def main():
         "CANDIDATES": "`tasks/out/S5-cross-verify.json` 中 decision=keep/downgrade 的条目",
         "OUTPUT_FILE": s6_out,
         "ROOT": ROOT.as_posix(), "TOOL": dt.tool_base(run, "S6-verify"),
+        "WRITER": writer_cmd(run, "S6-verify", s6_out),
         "VALIDATE": validate_cmd(run, "S6-verify", s6_out),
     })
 
@@ -508,7 +682,7 @@ def main():
     print(f"[build_taskbooks] mode={mode} 任务书 {len(index)} 份 → {tasks}")
     print(f"[build_taskbooks] facts_conflicts={len(conflicts)} calc_fail={len(fails)} calc_skip={len(skips)}")
     if mode != "fast":
-        print(f"[build_taskbooks] chapter_blocks={len(blocks)} → S4 任务组 {n_groups} 个（不足 {MIN_TASK_BYTES // 1024}KB 的块并入相邻块）；"
+        print(f"[build_taskbooks] chapter_blocks={len(blocks)} → S4 任务组 {n_groups} 个（均衡并组：目标 {TARGET_TASK_BYTES // 1024}KB，上限 {MAX_TASK_BYTES // 1024}KB / {MAX_TASK_PARAS} 段）；"
               f"validation_ok={chv['ok']} max_paragraphs={chv['max_paragraphs']} max_bytes={chv['max_bytes']}")
         big = [(Path(e["path"]).name, Path(e["path"]).stat().st_size) for e in index
                if str(e["task_id"]).startswith("S4-deep-") and (run / e["path"]).stat().st_size > 80 * 1024]

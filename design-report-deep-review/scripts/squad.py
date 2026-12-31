@@ -73,19 +73,23 @@ MAX_SLOTS = 16            # --slots 允许的上限（2026-12-23 实测 8 路后
 SEMANTIC_STAGES = {"S4", "S5", "S6"}
 ARB_CHUNK = 14
 ARB_MIN = 6               # 攒够几条两遍冲突就出一片仲裁；S5 两遍都交齐后不论多少都出
+ARB_EARLY_MIN = 3         # 出现空闲槽位时提前出仲裁片的下限
 S5_BATCH = 32
+S5_EARLY_MIN = 12         # 出现空闲槽位时提前冲刷 S5 的候选下限
 S5_MAX_BYTES = 90 * 1024  # 一批 S5 证据包的字节数上限（到了就收批）
 S6_BATCH = 24
+S6_EARLY_MIN = 12         # 出现空闲槽位时提前冲刷 S6 的候选下限
 S6_MAX_BYTES = 110 * 1024
 MIN_CONFIDENCE = 0.7      # 与回收阈值一致：置信度低于它的候选不进 S6（只会进“低置信补充建议”）
 LEASE_MIN = 25.0          # running 任务多久无输出/心跳更新判为超时（分钟）
 MAX_ATTEMPTS = 3          # 自动重派次数上限（attempts 到上限后超时标 dead）
 STALL_MIN = 5.0           # watch 多久没落盘就唤醒主会话（软告警，不自动重派）
 WATCH_TIMEOUT = 1800.0    # watch 单次后台运行上限（秒）
-# 认领顺序：S4 → S5 两遍 → 仲裁 → S6 → S8 → 其他。前四个是一条链（后一步要等前一步的产出），链上的优先；
-# S8 与这条链无关，排在最后只填空槽。同级之内按权重（证据包字节）从大到小派——长的先开工，收尾时尾部短。
-STAGE_RANK = {"S4": 0, "S5": 1, "S6": 3, "S8": 4}
-KIND_RANK = {"S5-arb": 2, "S6-verify": 3}
+WATCH_INTERVAL = 2.0      # watch / wait 默认轮询间隔（秒；本地 stat 几乎零开销，大幅降低唤醒延迟）
+# 认领顺序：S4 → S5 两遍 → 仲裁 → S6 → S8 → S7 → 其他。前四个是一条链（后一步要等前一步的产出），链上的优先；
+# S8 与这条链无关，排在后面填空槽；S7 批注提要在问题单定稿后并行跑。同级之内按权重从大到小派。
+STAGE_RANK = {"S4": 0, "S5": 1, "S6": 3, "S8": 4, "S7": 5}
+KIND_RANK = {"S5-arb": 2, "S6-verify": 3, "S7-brief": 5}
 PROMPT_PREFIX = ("scripts/ 下的任何 .py、README.md、SKILL.md、开发方案.md 都不用读：任务书已经写全了你需要的规则和工具，"
                  "查原文只用任务书里的查证工具，不要自己写 python 去解析文档模型，也不要列目录摸索")
 
@@ -294,6 +298,8 @@ def _prompt(run: Path, t: dict) -> str:
     book = _abs(run, t["taskbook"])
     done = done_path(run, t["id"])
     prog = progress_path(run, t["id"])
+    wcmd = _writer_cmd(run, t["id"], t["output"])
+    vcmd = _validate_cmd(run, t["id"], t["output"])
     lines = [
         f"你是任务 {t['id']} 的子代理（{t.get('kind', '')}）。",
         f"请先完整阅读任务书：{book.as_posix()}",
@@ -303,16 +309,10 @@ def _prompt(run: Path, t: dict) -> str:
         f"  {run.as_posix()}",
         "要求：",
         f"- **{PROMPT_PREFIX}**。不要修改其它任务产出、不要改动 skill 脚本。",
-        "- **开工第一件事（硬要求）**：先看输出文件是否已存在有效内容；没有就立刻先写一次合法 JSON 骨架（空数组字段）落盘，再做后续阅读/核对。不要长时间只调工具不落盘。",
-        "- **每完成 1–2 条（或任务书要求的阶段）就整体重写一次输出文件**（合法 JSON）；实测有 worker 连续 40+ 次工具调用一条不落盘，进程崩溃后全部丢失。",
-        f"- 每次重写输出文件时，顺手写进度心跳文件 {prog.as_posix()}：内容如 {{\"task_id\": \"{t['id']}\", \"done\": N, \"total\": M}}（N=已写条数，M=应写总条数）。超过租约时间无进展会被判超时并自动重派。",
-        "- 产出写完之后、写完成标记之前，**先跑任务书末尾的校验命令**（`scripts/issues/validate_out.py`）；全部通过（最后一行是 `OK`）才算写完，有问题就改到通过。",
-        "- 必须实际完成并写完输出文件，不能以“计划/准备开始/先报进度”当作完成。",
-        "- 全部完成且输出文件已写好之后，最后一步写完成标记文件（UTF-8 JSON）：",
-        f"    {done.as_posix()}",
-        f'    内容：{{"task_id": "{t["id"]}", "status": "done"}}',
-        "- 只有全部完成才写 done；中途停、失败、被工具限制都不要写 done，并在回复里说明卡在哪。",
-        "- 写 done 之前先确认输出文件存在且是合法 JSON。",
+        f"- **开工第一件事（硬要求）**：先看输出文件是否已存在有效内容；长任务先用 `{wcmd} init` 建骨架（已有内容不会覆盖），再做阅读/核对。不要长时间只调工具不落盘。",
+        f"- **增量追加落盘（不要每条整体重写整个文件）**：每完成 5–8 条（短任务可一次写完）调用 `{wcmd} append` 只传入新增条目，脚本会原子合并落盘并**自动刷新进度心跳文件**（`{prog.as_posix()}`），无需再单独写心跳文件，避免 O(N²) 重复输出。超过租约时间无进展会被判超时并自动重派。",
+        f"- **校验并自动写完成标记（必做，一步到位）**：全部写完后直接跑：`{vcmd}`；校验全部通过（最后一行 `OK`）时脚本会**自动写入完成标记**（`{done.as_posix()}`），不必再多花一轮手动写 done；有问题就改到通过。",
+        "- 必须实际完成并写完输出文件，不能以“计划/准备开始/先报进度”当作完成；中途停、失败、被工具限制时不要写 done，并在回复里说明卡在哪。",
     ]
     part = _partial_info(run, t)
     if part:
@@ -374,12 +374,28 @@ def _assignment(run: Path, t: dict, prompt: str | None = None, prompt_file: str 
     return a
 
 
-def _expectation_problem(t: dict, data: dict) -> str:
-    """生成型任务（S5/S6/仲裁）有明确 key 覆盖要求；输出空壳不能算完成。"""
+def _expectation_problem(t: dict, data) -> str:
+    """生成型任务（S5/S6/仲裁/S7）有明确 key 覆盖要求；输出空壳不能算完成。"""
     ex = t.get("expect")
     if not isinstance(ex, dict):
         return ""
     kind = ex.get("kind")
+    if kind == "s7":
+        arr = data.get("briefs") if isinstance(data, dict) else data
+        label = "briefs"
+        if not isinstance(arr, list):
+            return "提要文件应为数组或 {'briefs': [...]}"
+        got = {str(x.get("id")) for x in arr if isinstance(x, dict) and x.get("id")}
+        want = {str(x) for x in (ex.get("keys") or [])}
+        missing = sorted(want - got)
+        extra = sorted(got - want)
+        if missing:
+            return f"{label} 漏 {len(missing)} 个 id：{', '.join(missing[:3])}"
+        if extra:
+            return f"{label} 多出 {len(extra)} 个不属于本片的 id：{', '.join(extra[:3])}"
+        return ""
+    if not isinstance(data, dict):
+        return "输出 JSON 顶层不是对象"
     if kind == "s5":
         passes = data.get("passes")
         arr = passes.get(ex.get("pass", "")) if isinstance(passes, dict) else None
@@ -413,7 +429,11 @@ def _valid_output(run: Path, t: dict) -> tuple[bool, str]:
         data = json.loads(p.read_text(encoding="utf-8-sig"))
     except Exception as e:
         return False, f"输出不是合法 JSON：{e}"
-    if not isinstance(data, dict):
+    is_s7 = (t.get("stage") == "S7") or ((t.get("expect") or {}).get("kind") == "s7")
+    if is_s7:
+        if not isinstance(data, (list, dict)):
+            return False, "S7 输出必须是 JSON 数组或对象"
+    elif not isinstance(data, dict):
         return False, "输出 JSON 顶层不是对象"
     why = _expectation_problem(t, data)
     if why:
@@ -540,9 +560,9 @@ def _write_text(p: Path, text: str) -> None:
 
 
 def _done_tail(run: Path, task_id: str) -> str:
-    return ("\n\n---\n\n## 完成标记（必须最后做）\n\n"
-            f"全部条目写完、输出文件已落盘之后，最后写完成标记文件 `{done_path(run, task_id).as_posix()}`，"
-            f'内容为 `{{"task_id": "{task_id}", "status": "done"}}`。\n'
+    return ("\n\n---\n\n## 完成标记（校验通过时自动写入）\n\n"
+            f"全部条目写完并落盘后，运行上面的校验命令（带 `--mark-done`）：全部通过（最后一行 `OK`）时脚本会自动写入 "
+            f"`{done_path(run, task_id).as_posix()}`（`{{\"task_id\": \"{task_id}\", \"status\": \"done\"}}`），无需再单独写文件。\n"
             "不要把 `outcome: finding`、计划、进度当作完成；没全写完不要写 done。\n")
 
 
@@ -555,14 +575,19 @@ def _shown_run(run: Path) -> str:
 
 
 def _validate_cmd(run: Path, task_id: str, rel_out: str) -> str:
-    return f"python -X utf8 scripts/issues/validate_out.py --run {_shown_run(run)} {rel_out} --task {task_id}"
+    return f"python -X utf8 scripts/issues/validate_out.py --run {_shown_run(run)} {rel_out} --task {task_id} --mark-done"
+
+
+def _writer_cmd(run: Path, task_id: str, rel_out: str) -> str:
+    return f"python -X utf8 scripts/issues/out_writer.py --run {_shown_run(run)} {rel_out} --task {task_id}"
 
 
 def _fill(run: Path, task_id: str, rel_out: str, txt: str) -> str:
-    """填模板的公共占位：项目根目录、查证命令、校验命令。任务书自带这两条命令，worker 不必再去翻说明。"""
+    """填模板的公共占位：项目根目录、查证命令、写盘助手、校验命令。任务书自带这些命令，worker 不必再去翻说明。"""
     import doctools as dt
     return (txt.replace("{{ROOT}}", ROOT.as_posix())
                 .replace("{{TOOL}}", dt.tool_base(run, task_id))
+                .replace("{{WRITER}}", _writer_cmd(run, task_id, rel_out))
                 .replace("{{VALIDATE}}", _validate_cmd(run, task_id, rel_out))
                 .replace("{{TASK_ID}}", task_id)
                 .replace("{{OUTPUT_FILE}}", rel_out))
@@ -625,15 +650,17 @@ def _arb_prompt(run: Path, task_id: str, n_total: int, n_chunk: int) -> str:
         "## 查证工具",
         "",
         f"在项目根目录 `{ROOT.as_posix()}` 下执行，命令整条照抄：`{dt.tool_base(run, task_id)} <命令>`",
-        "`read P0120 P0126` 读一段区间；`table T012` 读表格（长表加 `--from N --rows N`，也认表号）；"
-        "`search 词1 词2` 全文检索；`evidence --loc P0123` 看脚本在这一处已查出的东西；"
-        "`calc --formula \"Q/F\" --inputs '{\"Q\":82.05,\"F\":104.04}' --stated 0.79` 复算；`refs 词` 找标准、法规。",
+        "`search 词1 词2` 全文检索；`read P0120 P0126` 读一段区间；`table T012` 读表格（长表加 `--from N --rows N`，也认表号）；"
+        "`evidence --loc P0123` 看脚本在这一处已查出的东西；"
+        "`calc --formula \"Q/F\" --inputs '{\"Q\":82.05,\"F\":104.04}' --stated 0.79` 复算；`refs 词` 找标准、法规；"
+        "**多个核对请合并为一条 `batch`**：`echo '[{\"tool\":\"read\",\"from\":\"P0120\",\"to\":\"P0126\"},{\"tool\":\"refs\",\"terms\":[\"SL\",\"252\"]}]' | "
+        f"{dt.tool_base(run, task_id)} batch`。",
         "",
-        "## 写完后自检（必做）",
+        "## 写完后自检并自动写完成标记（必做）",
         "",
         f"`{_validate_cmd(run, task_id, rel_out)}`",
         "",
-        "全部通过（最后一行是 `OK`）才算写完；有问题就改到通过。",
+        "全部通过（最后一行是 `OK`）时会自动写入完成标记；有问题就改到通过。",
         "",
     ]) + _done_tail(run, task_id)
 
@@ -721,6 +748,12 @@ def _s6_specs(run: Path, idx: dict, built: int) -> list[dict]:
     return new
 
 
+def _idle_slots(board: dict) -> int:
+    """认领完当前全部 pending 后仍会闲置的槽位数（>0 时触发空槽驱动提前冲刷）。"""
+    c = counts(board)
+    return max(0, int(board.get("max_slots", DEFAULT_SLOTS)) - c["running"] - c["pending"])
+
+
 def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
     """S4→S5 两遍→仲裁→S6→semantic_collect 的确定性推进，按批流水；返回本轮新发现/生成的 specs。
 
@@ -767,18 +800,20 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
         return []
     specs += _merge_specs(run, board, s4, notes)
 
-    # ---- S5 两遍复核：S4 交一组就打一包，攒够一批就发 ----
+    # ---- S5 两遍复核：S4 交一组就打一包，攒够一批或槽位即将空闲就发 ----
     s4_done = _all_done(board, "S4")
     files_s4 = _complete_outputs(board, "S4")
-    if files_s4 and not sem.get("s5_flushed") and _changed(sem, "s5_seen", files_s4 + [str(s4_done)]):
+    idle_for_s5 = _idle_slots(board) > 0
+    if files_s4 and not sem.get("s5_flushed") and _changed(sem, "s5_seen", files_s4 + [str(s4_done), f"idle:{int(idle_for_s5)}"]):
         try:
             pick = None if s4_done else files_s4      # 收口那一次扫全部产出，别处（非派单）产出的候选也收进来
             packets, _sk = build_s5_packets.collect_packets(run, pick)
             have = build_s5_packets.existing_keys(run / "tasks" / "s5_packets")
             n_new = sum(1 for x in packets if x["candidate_key"] not in have)
-            if n_new >= S5_BATCH or (s4_done and n_new):
+            early_s5 = (not s4_done) and idle_for_s5 and (n_new < S5_BATCH) and (n_new >= S5_EARLY_MIN)
+            if n_new >= S5_BATCH or (s4_done and n_new) or early_s5:
                 idx = build_s5_packets.build(run, batch_size=S5_BATCH, max_bytes=S5_MAX_BYTES,
-                                             incremental=True, files=pick, keep_tail=bool(s4_done))
+                                             incremental=True, files=pick, keep_tail=bool(s4_done or early_s5))
                 specs += _merge_specs(run, board, _s5_specs(run, idx, int(sem.get("s5_built") or 0)), notes)
                 sem["s5_built"] = len(idx.get("batches") or [])
                 sem["s5_batches"] = sem["s5_built"]
@@ -792,16 +827,18 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
             notes.append(sem["last_error"])
             return specs
 
-    # ---- 仲裁：某一批两遍都交了就能出片 ----
+    # ---- 仲裁：某一批两遍都交了就能出片；槽位即将空闲时提前出 ----
     passes_done = bool(sem.get("s5_flushed")) and _all_done(board, "S5", S5_PASSES)
     files_votes = _complete_outputs(board, "S5", S5_PASSES)
-    if files_votes and _changed(sem, "arb_seen", files_votes + [str(passes_done)]):
+    idle_for_arb = _idle_slots(board) > 0
+    if files_votes and _changed(sem, "arb_seen", files_votes + [str(passes_done), f"idle:{int(idle_for_arb)}"]):
         try:
             conf = build_s5_arbitration.conflicts(run, files=files_votes)
             assigned = set(sem.get("arb_assigned") or [])
             todo = [c for c in conf if c["candidate_key"] not in assigned]
             sem["arb_conflicts"] = len(conf)
-            if todo and (len(todo) >= ARB_MIN or passes_done):
+            early_arb = idle_for_arb and (len(todo) >= ARB_EARLY_MIN)
+            if todo and (len(todo) >= ARB_MIN or passes_done or early_arb):
                 new, made = [], 0
                 for ci in range(0, len(todo), ARB_CHUNK):
                     chunk = todo[ci:ci + ARB_CHUNK]
@@ -833,12 +870,13 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
             notes.append(sem["last_error"])
             return specs
 
-    # ---- S6 查证：某一批定了的候选攒够一批就发；置信度低于 MIN_CONFIDENCE 的不进 ----
+    # ---- S6 查证：某一批定了的候选攒够一批或槽位即将空闲就发；置信度低于 MIN_CONFIDENCE 的不进 ----
     arb_done = _all_done(board, "S5", S5_ARBITERS)      # 要在上面并入仲裁片之后再算
     settled = bool(sem.get("s5_flushed")) and _all_done(board, "S5", S5_PASSES) and arb_done
     files_v = _complete_outputs(board, "S5", S5_PASSES + S5_ARBITERS)
     todo = int(sem.get("s6_pending") or 0)
-    if files_v and _changed(sem, "s6_seen", files_v + [str(settled)]):
+    idle_for_s6 = _idle_slots(board) > 0
+    if files_v and _changed(sem, "s6_seen", files_v + [str(settled), f"idle:{int(idle_for_s6)}"]):
         try:
             items, _unres, _low = build_s6_packets.collect_items(run, min_confidence=MIN_CONFIDENCE, files=files_v)
             have = {str(k) for b in (build_s6_packets.load(run / "tasks" / "s6_packets" / "index.json", {}) or {})
@@ -846,10 +884,11 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
             todo = [x for x in items if x["candidate_key"] not in have]
             sem["s6_low_conf"] = len(_low)
             sem["s6_unresolved"] = len(_unres)
-            if len(todo) >= S6_BATCH or (settled and todo):
+            early_s6 = (not settled) and idle_for_s6 and (len(todo) < S6_BATCH) and (len(todo) >= S6_EARLY_MIN)
+            if len(todo) >= S6_BATCH or (settled and todo) or early_s6:
                 idx = build_s6_packets.build(run, batch_size=S6_BATCH, min_confidence=MIN_CONFIDENCE,
                                              max_bytes=S6_MAX_BYTES, incremental=True, files=files_v,
-                                             keep_tail=bool(settled))
+                                             keep_tail=bool(settled or early_s6))
                 specs += _merge_specs(run, board, _s6_specs(run, idx, int(sem.get("s6_built") or 0)), notes)
                 sem["s6_built"] = len(idx.get("batches") or [])
                 sem["s6_batches"] = sem["s6_built"]
@@ -890,18 +929,67 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
     return specs
 
 
-def _s8_hold(run: Path, board: dict, H) -> bool:
-    """深度档（mode=deep）的速审读者等 S4 交齐再发线。返回 True 表示这一轮先不发线。
+def _s4_pid_map(run: Path) -> dict[str, set[str]]:
+    """deep 档每个 S4-deep-* 任务覆盖的段落 pid 集合（从 tasks/index.json + tasks/chapters/CH*.json 读取）。"""
+    index = _load(run / "tasks" / "index.json", {}) or {}
+    ch_cache: dict[str, set[str]] = {}
+    out: dict[str, set[str]] = {}
+    for e in index.get("tasks") or []:
+        if not isinstance(e, dict):
+            continue
+        tid = str(e.get("task_id") or "")
+        chs = e.get("chapters") or []
+        if not tid.startswith("S4-deep-") or not chs:
+            continue
+        pids: set[str] = set()
+        for cid in chs:
+            cid = str(cid)
+            if cid not in ch_cache:
+                ch_doc = _load(run / "tasks" / "chapters" / f"{cid}.json", {}) or {}
+                ch_cache[cid] = {str(p.get("pid")) for p in (ch_doc.get("paragraphs") or []) if isinstance(p, dict) and p.get("pid")}
+            pids |= ch_cache[cid]
+        if pids:
+            out[tid] = pids
+    return out
 
-    进贤实测：S8 读者与 S4 并行，报出来的发现与 S4 候选重复率 0.857，没有一条独立入单——两边在读同一批章节，
-    而读者手里没有 S4 的候选（要等 S5、S6 之后才回收进问题单）。等 S4 交齐再发线，任务书就能附上“S4 已报的候选”，
-    读者把步数花在 S4 照不到的地方。S4 里有失败/死掉的任务时不拦（不能让读者永远等）。"""
+
+def _s8_ready_units(run: Path, board: dict, H) -> tuple[str, list[int]]:
+    """深度档速审读者解锁判定（Phase 2 E5 按块解锁）：
+      * 非 deep 或非 fast → ("all", [])；
+      * 若没有章节映射（如单测 mock S4-alpha）→ 回退全量等 S4：有在跑/待跑 S4 返回 ("hold", [])；
+      * 有章节映射时，对每个尚未发出的速审块，只要覆盖该块段落的所有 S4 组都已交卷（或无活跃依赖），立刻解锁该块！
+        全部 S4 交齐后返回 ("all", []) 走常规 auto_fast 收口与续波。"""
     if not H.fast or str((H.cfg or {}).get("mode") or "") != "deep":
-        return False
-    if (H.odir / "lines_wave1.json").exists():
-        return False                      # 已经发过线（续跑）：照常收卷
+        return "all", []
     active = [t for t in _stage_tasks(board, "S4") if t.get("state") in ("pending", "running")]
-    return bool(active)
+    if not active:
+        return "all", []
+    pid_map = _s4_pid_map(run)
+    if not pid_map:
+        if (H.odir / "lines_wave1.json").exists():
+            return "all", []
+        return "hold", []
+    issued = {ln.get("unit") for f in H.odir.glob("lines_wave*.json")
+              for ln in (_load(f, {}) or {}).get("lines") or []}
+    ready = []
+    for no, u in enumerate(H.fast_units(), 1):
+        if no in issued:
+            continue
+        upids = set(u.get("pids") or [])
+        deps = [tid for tid, spids in pid_map.items() if spids & upids]
+        if deps and all((board["tasks"].get(tid) or {}).get("state") not in ("pending", "running") for tid in deps):
+            ready.append(no)
+    if ready:
+        return "partial", ready
+    if (H.odir / "lines_wave1.json").exists():
+        return "partial", []
+    return "hold", []
+
+
+def _s8_hold(run: Path, board: dict, H) -> bool:
+    """兼容旧调用：返回 True 表示这一轮完全不发线。"""
+    mode, _ = _s8_ready_units(run, board, H)
+    return mode == "hold"
 
 
 def _sync_s8(run: Path, board: dict, notes: list[str], held: list[str] | None = None) -> list[dict]:
@@ -914,11 +1002,27 @@ def _sync_s8(run: Path, board: dict, notes: list[str], held: list[str] | None = 
         H = s8_host.Host(str(run))
         H.prepare()
         if H.fast:
-            if _s8_hold(run, board, H):
+            mode, ready_nos = _s8_ready_units(run, board, H)
+            if mode == "hold":
                 if held is not None:
                     held.append("S8 读者等 S4 交齐再发线（深度档）")
                 return []
-            H.auto_fast()
+            if mode == "partial":
+                if ready_nos:
+                    H.launch_fast_units(ready_nos, wave=1)
+                if held is not None:
+                    held.append("S8 速审按块解锁中：其余块等对应章节 S4 交卷")
+            else:
+                # 若第 1 拨曾按块部分解锁（行数 < concurrency），全部 S4 交齐后立刻补齐第 1 拨其余块，不等已跑块收口
+                w1 = _load(H.odir / "lines_wave1.json", None)
+                if isinstance(w1, dict):
+                    per = max(1, int(H.budget().get("concurrency", 4)))
+                    issued = {ln.get("unit") for ln in w1.get("lines") or [] if ln.get("unit")}
+                    n_units = len(H.fast_units())
+                    rem = [no for no in range(1, min(per, n_units) + 1) if no not in issued]
+                    if rem:
+                        H.launch_fast_units(rem, wave=1)
+                H.auto_fast()
         else:
             H.advance_full()
         tasks = H.ready_tasks()
@@ -936,9 +1040,57 @@ def _sync_s8(run: Path, board: dict, notes: list[str], held: list[str] | None = 
     return specs
 
 
+def _sync_s7(run: Path, board: dict, notes: list[str], auto_prepare: bool = False) -> list[dict]:
+    """S7 批注提要并入派单板（Phase 2 E5）：自动分片派发，全部交卷后自动合并并 --collect 落盘。"""
+    s7_state = board.setdefault("s7", {})
+    if s7_state.get("collected"):
+        return []
+    wb_dir = str(ROOT / "scripts" / "writeback")
+    if wb_dir not in sys.path:
+        sys.path.insert(0, wb_dir)
+    idx_path = run / "tasks" / "s7_packets" / "index.json"
+    if not idx_path.is_file():
+        if not auto_prepare or not (run / "issues.json").is_file():
+            return []
+        try:
+            import comment_briefs as cb
+            cb.prepare(run)
+        except Exception as e:
+            notes.append(f"S7 分片准备失败：{e}")
+            return []
+    idx = _load(idx_path, None)
+    if not isinstance(idx, dict) or not isinstance(idx.get("parts"), list):
+        return []
+    specs = []
+    for p in idx["parts"]:
+        tid = str(p.get("task_id") or "")
+        if not tid or not p.get("taskbook") or not p.get("output"):
+            continue
+        specs.append({
+            "id": tid, "kind": "S7-brief", "stage": "S7",
+            "taskbook": p["taskbook"], "output": p["output"], "input": p.get("input", ""),
+            "weight": int(p.get("count") or 0),
+            "expect": {"kind": "s7", "keys": list(p.get("ids") or [])},
+        })
+    added = _merge_specs(run, board, specs, notes)
+    s7_tasks = _stage_tasks(board, "S7")
+    if s7_tasks and all(t.get("state") == "complete" for t in s7_tasks):
+        try:
+            import comment_briefs as cb
+            rc = cb.collect(run)
+            if rc == 0:
+                s7_state["collected"] = True
+                s7_state["collected_at"] = _now()
+            else:
+                notes.append("S7 批注提要 --collect 校验未通过，请查看上方错误")
+        except Exception as e:
+            notes.append(f"S7 批注提要回收失败：{e}")
+    return added
+
+
 def refresh(run: Path, board: dict, scope: str = "all", notes: list[str] | None = None,
             lease_min: float = LEASE_MIN, max_attempts: int = MAX_ATTEMPTS,
-            held: list[str] | None = None) -> list[str]:
+            held: list[str] | None = None, with_s7: bool = False) -> list[str]:
     """刷新账本：收 done→超时回收→推进/生成下一步→接新任务；不认领。held 收“暂时不发”的说明（深度档的速审读者等 S4）。"""
     notes = notes if notes is not None else []
     run = Path(run)
@@ -950,6 +1102,14 @@ def refresh(run: Path, board: dict, scope: str = "all", notes: list[str] | None 
         _sync_semantic(run, board, notes)
     if scope in ("all", "s8"):
         _sync_s8(run, board, notes, held)
+    if scope == "s7":
+        _sync_s7(run, board, notes, auto_prepare=True)
+    elif scope == "all":
+        sem_done = (board.get("semantic") or {}).get("stage") == "collected"
+        s8_active = any(t.get("state") in ("pending", "running") for t in _stage_tasks(board, "S8"))
+        auto_s7 = bool(with_s7) and sem_done and not s8_active and not (held or [])
+        if auto_s7 or (run / "tasks" / "s7_packets" / "index.json").is_file():
+            _sync_s7(run, board, notes, auto_prepare=auto_s7)
     _scan_done(run, board, notes)
     if notes:
         notes[:] = list(dict.fromkeys(notes))
@@ -963,6 +1123,8 @@ def _in_scope(t: dict, scope: str) -> bool:
         return t.get("stage") in SEMANTIC_STAGES
     if scope == "s8":
         return t.get("stage") == "S8"
+    if scope == "s7":
+        return t.get("stage") == "S7"
     return False
 
 
@@ -1006,25 +1168,32 @@ def _arm_s8(run: Path, picked: list[dict], notes: list[str]) -> dict:
 def next_step(run: Path, scope: str = "all", claim_more: bool = True,
               limit: int | None = None, max_slots: int = DEFAULT_SLOTS,
               lease_min: float = LEASE_MIN, max_attempts: int = MAX_ATTEMPTS,
-              lean: bool = False) -> dict:
-    """主入口：刷新（含租约回收）→认领当前空槽→返回分配。
+              lean: bool = False, with_s7: bool = False,
+              complete_ids: list[str] | None = None) -> dict:
+    """主入口：可选先收 complete → 刷新（含租约回收）→ 认领当前空槽 → 返回分配。
 
     lean（--lean）：每个认领的任务把“契约 + 任务书”合成一个文件（prompt_file），prompt 只留一句指向它的话。
     主会话每派一个任务少输出一千多字，worker 一次 Read 拿到全部指令、少一轮。"""
     run = Path(run).resolve()
+    comp_res = complete(run, list(complete_ids)) if complete_ids else None
     board = load_board(run, max_slots)
     notes: list[str] = []
     held: list[str] = []
     logs = io.StringIO()
     armed: dict = {}
     with contextlib.redirect_stdout(logs):
-        refresh(run, board, scope, notes, lease_min=lease_min, max_attempts=max_attempts, held=held)
+        refresh(run, board, scope, notes, lease_min=lease_min, max_attempts=max_attempts,
+                held=held, with_s7=with_s7)
         picked = claim(run, board, scope, limit) if claim_more else []
         armed = _arm_s8(run, picked, notes)
     save_board(run, board)
     out = summary(board, scope, run)
     out["notes"] = notes
     out["logs"] = [ln for ln in logs.getvalue().splitlines() if ln.strip()][-30:]
+    if comp_res is not None:
+        out["completed_before_next"] = comp_res.get("completed") or []
+        if comp_res.get("not_found_or_invalid"):
+            out["notes"].append("complete 未收：" + "；".join(comp_res["not_found_or_invalid"]))
     if lean:
         assign = []
         for t in picked:
@@ -1221,13 +1390,14 @@ def runtime_sync(run: Path, active_run_ids: list[str], *,
 
 
 def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
-          interval: float = 15.0, stall_min: float = STALL_MIN, binds: list[str] | None = None) -> dict:
+          interval: float = WATCH_INTERVAL, stall_min: float = STALL_MIN, binds: list[str] | None = None) -> dict:
     """只读观察 running 任务；有落盘进展/卡住迹象就唤醒主会话。
 
     与 wait 不同：不认领、不收卷、不重派、不改 board（--bind 除外：先把刚派出的任务绑定 run_id，再守候——
     主会话补槽后本来就要做这两步，合成一条后台命令少一轮）；适合由主会话用后台 bash
     启动，命令退出时得到运行时通知。它只报“该看了”，不擅自杀正在工作的 worker。
-    binds：["任务id=runtime_run_id", ...]。
+    binds：["任务id=runtime_run_id", ...]。若传入了 binds 但仍有其他 running 任务未绑定 runtime_run_id，
+    会在结果里返回 unbound_running 警告，及时发现漏派。
     """
     run = Path(run).resolve()
     bound = {}
@@ -1235,6 +1405,12 @@ def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
         tid, _, rid = str(item).partition("=")
         if tid.strip() and rid.strip():
             bound.update(bind(run, tid.strip(), rid.strip()).get("bound") or {})
+    unbound_warn = []
+    if binds:
+        b0 = load_board(run)
+        unbound_warn = sorted(t["id"] for t in b0["tasks"].values()
+                              if t.get("state") == "running" and _in_scope(t, scope)
+                              and not str(t.get("runtime_run_id") or "").strip())
     started = time.monotonic()
     deadline = started + max(0.0, float(timeout))
     interval = max(0.05, float(interval))
@@ -1268,6 +1444,8 @@ def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
                         "timed_out": False, "elapsed_sec": round(time.monotonic() - started, 2)})
             if bound:
                 res["bound"] = bound
+            if unbound_warn:
+                res["unbound_running"] = unbound_warn
             _dump(watch_path(run), res)
             return res
         if time.monotonic() >= deadline:
@@ -1277,6 +1455,8 @@ def watch(run: Path, scope: str = "all", timeout: float = WATCH_TIMEOUT,
                         "timed_out": True, "elapsed_sec": round(time.monotonic() - started, 2)})
             if bound:
                 res["bound"] = bound
+            if unbound_warn:
+                res["unbound_running"] = unbound_warn
             _dump(watch_path(run), res)
             return res
         step = min(interval, max(0.0, deadline - time.monotonic()))
@@ -1300,9 +1480,10 @@ def _active_snapshot(active_file: str = "", active_inline: list[str] | None = No
     raise ValueError("需要 --active-file（空集请写 []）或至少一个 --active <runtime_run_id>")
 
 
-def wait(run: Path, scope: str = "all", timeout: float = 1800.0, interval: float = 15.0,
+def wait(run: Path, scope: str = "all", timeout: float = 1800.0, interval: float = WATCH_INTERVAL,
          limit: int | None = None, max_slots: int = DEFAULT_SLOTS,
-         lease_min: float = LEASE_MIN, max_attempts: int = MAX_ATTEMPTS, lean: bool = False) -> dict:
+         lease_min: float = LEASE_MIN, max_attempts: int = MAX_ATTEMPTS, lean: bool = False,
+         with_s7: bool = False) -> dict:
     """阻塞等待“有槽空出且能认领到新任务”，或超时。
 
     这里是在**一次 bash 调用内**等待，不产生 LLM 轮次，也不是模型自己写的 sleep 循环；
@@ -1314,7 +1495,7 @@ def wait(run: Path, scope: str = "all", timeout: float = 1800.0, interval: float
     slept = 0.0
     while True:
         r = next_step(run, scope=scope, claim_more=True, limit=limit, max_slots=max_slots,
-                      lease_min=lease_min, max_attempts=max_attempts, lean=lean)
+                      lease_min=lease_min, max_attempts=max_attempts, lean=lean, with_s7=with_s7)
         if r["assignments"]:
             r["timed_out"] = False
             return r
@@ -1338,7 +1519,7 @@ def wait(run: Path, scope: str = "all", timeout: float = 1800.0, interval: float
 
 LEAN_KEEP = ("ok", "timed_out", "no_work", "counts", "max_slots", "scope", "semantic_phase", "semantic_error",
              "assignments", "notes", "logs", "running", "pending", "failed", "dead", "reason", "events",
-             "s8_held", "s8_deadline", "bound", "wake", "elapsed_sec")
+             "s8_held", "s8_deadline", "bound", "unbound_running", "completed_before_next", "wake", "elapsed_sec")
 LEAN_ASSIGN = ("task_id", "kind", "stage", "attempts", "prompt_file", "prompt", "output")
 LEAN_RUNNING = ("id", "stage", "kind", "progress", "idle_min")
 
@@ -1391,6 +1572,9 @@ def print_result(res: dict, action: str, as_json: bool = False, lean: bool = Fal
     elif action == "watch":
         if res.get("bound"):
             print("[squad] 已绑定：" + "，".join(f"{k}={v}" for k, v in res["bound"].items()))
+        if res.get("unbound_running"):
+            print("[squad] ⚠ 警告：以下 running 任务尚未绑定 runtime_run_id（请核对是否漏派）："
+                  + "、".join(res["unbound_running"]))
         if res.get("timed_out"):
             print(f"[squad] watch 时限到：running {res.get('counts', {}).get('running', 0)} 个，"
                   f"没有 done 标记/卡住告警；需要时重开 watch。")
@@ -1428,9 +1612,11 @@ def print_result(res: dict, action: str, as_json: bool = False, lean: bool = Fal
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="统一 4 槽派单板（S4/S5/S6/S8）")
+    ap = argparse.ArgumentParser(description="统一 4 槽派单板（S4/S5/S6/S8/S7）")
     ap.add_argument("--run", required=True)
-    ap.add_argument("--scope", choices=("all", "semantic", "s8"), default="all")
+    ap.add_argument("--scope", choices=("all", "semantic", "s8", "s7"), default="all")
+    ap.add_argument("--with-s7", action="store_true",
+                    help="在 semantic 回收且 S8 收口后，自动调用 comment_briefs --prepare 并把 S7 批注提要分片接入派单板")
     ap.add_argument("--json", action="store_true", dest="as_json")
     ap.add_argument("--slots", type=int, default=DEFAULT_SLOTS,
                     help="并发槽位上限（默认 4，上限 16；8 路重上下文实测见 README §23）")
@@ -1445,11 +1631,13 @@ def main(argv=None) -> int:
                          "running/pending/logs 只留要点。主会话每轮读得少，派得快")
     sub = ap.add_subparsers(dest="action", required=True)
     sp = sub.add_parser("next"); sp.add_argument("--limit", type=int, default=None)
+    sp.add_argument("--complete", action="append", default=[], metavar="TASK_ID",
+                    help="认领前先将指定任务标记完成（可多次），把 complete + next 合成一条命令")
     sp = sub.add_parser("status")
     sp = sub.add_parser("wait"); sp.add_argument("--timeout", type=float, default=1800.0)
-    sp.add_argument("--interval", type=float, default=15.0); sp.add_argument("--limit", type=int, default=None)
+    sp.add_argument("--interval", type=float, default=WATCH_INTERVAL); sp.add_argument("--limit", type=int, default=None)
     sp = sub.add_parser("watch"); sp.add_argument("--timeout", type=float, default=WATCH_TIMEOUT)
-    sp.add_argument("--interval", type=float, default=15.0)
+    sp.add_argument("--interval", type=float, default=WATCH_INTERVAL)
     sp.add_argument("--bind", action="append", default=[], metavar="TASK=RUN_ID",
                     help="守候前先绑定刚派出的任务（可多次）：任务id=runtime_run_id")
     sp = sub.add_parser("complete"); sp.add_argument("ids", nargs="+"); sp.add_argument("--note", default="")
@@ -1472,16 +1660,17 @@ def main(argv=None) -> int:
             logs = io.StringIO()
             with contextlib.redirect_stdout(logs):
                 refresh(run, board, a.scope, notes, held=held,
-                        lease_min=a.lease_min, max_attempts=a.max_attempts)
+                        lease_min=a.lease_min, max_attempts=a.max_attempts, with_s7=a.with_s7)
             save_board(run, board)
             r = summary(board, a.scope, run); r["notes"] = notes; r["s8_held"] = held
             r["logs"] = [ln for ln in logs.getvalue().splitlines() if ln.strip()][-30:]
         elif a.action == "next":
             r = next_step(run, a.scope, True, a.limit, max_slots,
-                          lease_min=a.lease_min, max_attempts=a.max_attempts, lean=a.lean)
+                          lease_min=a.lease_min, max_attempts=a.max_attempts, lean=a.lean,
+                          with_s7=a.with_s7, complete_ids=a.complete)
         else:
             r = wait(run, a.scope, a.timeout, a.interval, a.limit, max_slots,
-                     lease_min=a.lease_min, max_attempts=a.max_attempts, lean=a.lean)
+                     lease_min=a.lease_min, max_attempts=a.max_attempts, lean=a.lean, with_s7=a.with_s7)
     elif a.action == "complete":
         r = complete(run, a.ids, a.note)
     elif a.action == "fail":

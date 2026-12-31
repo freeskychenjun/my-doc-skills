@@ -4,10 +4,16 @@
 
 ## 输入
 - 报告：{{DOC_NAME}}
-- 证据切片：{{SOURCES}}
-- 11 条强制性条文（`references/requirements.json` 中 category=强制性条文检查）：
+- 核对方式：{{SOURCES}}
+- 11 条强制性条文（完整原文已内嵌在下方，无需另翻 `references/requirements.json`）：
   {{REQUIREMENT_IDS}}
-- 旧 findings 对照（仅参考）：`<out>/findings.json`
+
+## 查证工具（在项目根目录 `{{ROOT}}` 下执行）
+
+`{{TOOL}} <命令>`
+
+- **推荐一次批量检索**：把 11 条强条对应的关键词或章节读段打包成 1–2 次 `batch`（stdin 传 `[{"tool":"search","terms":["词1","词2"]},{"tool":"read","from":"P0120","to":"P0135"}]`）一次查完，不要逐条反复调用。
+- 单独命令：`search 词1 词2` / `read P0120 P0135` / `table T012` / `refs 词`。不要读 `scripts/` 源码。
 
 ## 要求
 1. 逐条列出该强条原文（按 references 中的口径，不改写），再对照报告正文/表格找出对应的计算、参数或论证。
@@ -24,3 +30,11 @@
    "quote": "逐字原文", "conclusion": "……", "suggest": "……"}
 ]}
 ```
+
+- 增量写盘：可每完成 4–6 条调用 `{{WRITER}} append` 追加落盘并自动刷新心跳。
+
+## 写完后自检并自动写完成标记（必做）
+
+`{{VALIDATE}}`
+
+全部通过（最后一行是 `OK`）时会自动写入完成标记；有问题就改到通过。
