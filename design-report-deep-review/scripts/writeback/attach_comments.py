@@ -56,6 +56,15 @@ def comment_count(docx_path):
         return len(re.findall(r"<w:comment\b", xml))
 
 
+SEV_RANK = {"A": 0, "B": 1, "C": 2, "D": 3}
+
+
+def _sev_passes(sev, min_sev: str) -> bool:
+    """该条严重度是否达到 Word 批注写回门槛（默认 D=全部写回；B=只写 A/B，C 级留报告）。"""
+    limit = SEV_RANK.get(str(min_sev or "D").upper(), 3)
+    return SEV_RANK.get(str(sev or "C").upper(), 2) <= limit
+
+
 def main():
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -65,8 +74,13 @@ def main():
     ap.add_argument("--run", required=True)
     ap.add_argument("--in", dest="inp", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--min-sev", choices=["A", "B", "C", "D"], default=None,
+                    help="写回 Word 批注的最低严重度（默认读取 run_config.json 或 D=全部写回；设为 B 时只写 A/B 级，C 级仍保留在 HTML/MD 报告）")
     a = ap.parse_args()
     run = Path(a.run).resolve()
+    cfg_path = run / "run_config.json"
+    cfg = jload(cfg_path) if cfg_path.exists() else {}
+    min_sev = str(a.min_sev or (cfg.get("writeback_min_sev") if isinstance(cfg, dict) else None) or "D").upper()
     docj = jload(run / "extract" / "doc.json")
     issues = jload(run / "issues.json")
     pm = {p["pid"]: p for p in docj["paragraphs"]}
@@ -78,12 +92,17 @@ def main():
     before = comment_count(a.inp)
 
     added, skipped, applied = 0, [], []
+    filtered_by_sev = []
     briefs = load_briefs(run)
     brief_used = brief_fallback = brief_stale = 0
     for it in issues:
         if it.get("fix") == "revise":
             # 依据批注已由 apply_track_changes 的 flags 写入
             applied.append({"id": it.get("id"), "mode": "basis_flag_existing"})
+            continue
+        if not _sev_passes(it.get("sev"), min_sev):
+            filtered_by_sev.append(str(it.get("id")))
+            applied.append({"id": it.get("id"), "mode": "filtered_by_sev", "sev": it.get("sev")})
             continue
         iid = str(it.get("id"))
         brief = None
@@ -136,13 +155,14 @@ def main():
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out))
     after = comment_count(out)
-    issues_with_comment = sum(1 for it in issues if it.get("fix") != "revise")
+    issues_with_comment = sum(1 for it in issues if it.get("fix") != "revise" and _sev_passes(it.get("sev"), min_sev))
     revise_n = sum(1 for it in issues if it.get("fix") == "revise")
     # 源文档可能自带批注（作者批注、既有修订的依据批注），总数不能直接和本次应加条数比。
     # 校验两件事：本次新增条数对得上；成品总数 = 原有 + 新增（2026-12-19 溪山实测：自带 31 条批注被误判失败）。
     expected_added = issues_with_comment + len(extra)
     expected = before + added + extra_added
     rep = {"issues": len(issues), "comment_issues": issues_with_comment, "revise_issues": revise_n,
+           "writeback_min_sev": min_sev, "filtered_by_sev": len(filtered_by_sev),
            "comments_before": before, "comments_added": added, "comments_after": after,
            "expected_added": expected_added, "expected_comments": expected,
            "polish_extra_comments": len(extra),
@@ -153,7 +173,9 @@ def main():
     (run / "writeback").mkdir(parents=True, exist_ok=True)
     (run / "writeback" / "attach_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1),
                                                           encoding="utf-8")
-    print(json.dumps({k: rep[k] for k in ("issues", "comment_issues", "revise_issues", "comments_before",
+    print(json.dumps({k: rep[k] for k in ("issues", "comment_issues", "revise_issues",
+                                           "writeback_min_sev", "filtered_by_sev",
+                                           "comments_before",
                                            "comments_added", "comments_after", "expected_added",
                                            "expected_comments", "polish_extra_comments",
                                            "polish_extra_comments_added", "briefs_used",

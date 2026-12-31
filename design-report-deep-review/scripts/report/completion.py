@@ -306,10 +306,15 @@ def collect(run) -> dict:
                 s5.update(state="pending", label=STATE_LABEL["pending"],
                           note=f"两遍结论不同的候选还有 {int(sem['arb_pending'])} 条没出仲裁片", action=_run_actions("s5"))
             else:
-                s5["note"] = "两遍复核与仲裁都已交卷"
+                low_s5 = int(sem.get("s5_low_conf") or 0) if sem else 0
+                s5["note"] = "两遍复核与仲裁都已交卷" + (f"；置信度低于阈值的 {low_s5} 条跳过 S5，只列补充建议" if low_s5 else "")
         elif not s5_items:
-            s5["note"] = ("S4 还没交齐，候选尚未打包复核" if s4["state"] != "done" else
-                          "S4 已交卷，候选尚未打包复核" + ("" if sem else "（没有派单板，无法确认是否都已派发）"))
+            if s4["state"] == "done" and sem and sem.get("s5_flushed") and int(sem.get("s5_low_conf") or 0) > 0:
+                s5.update(state="done", label=STATE_LABEL["done"], action="",
+                          note=f"全部候选均低于置信度阈值（{int(sem['s5_low_conf'])} 条），跳过 S5，只列补充建议")
+            else:
+                s5["note"] = ("S4 还没交齐，候选尚未打包复核" if s4["state"] != "done" else
+                              "S4 已交卷，候选尚未打包复核" + ("" if sem else "（没有派单板，无法确认是否都已派发）"))
         stages.append(s5)
         s6 = _from_items("s6", s6_items, "pending", empty_note="", action=_run_actions("s6"))
         if s6["state"] == "done":
@@ -319,11 +324,21 @@ def collect(run) -> dict:
                 s6.update(state="pending", label=STATE_LABEL["pending"],
                           note=f"已定、置信度达标的候选还有 {int(sem['s6_pending'])} 条没打包查证", action=_run_actions("s6"))
             else:
-                s6["note"] = ("查证都已交卷" + (f"；置信度低于阈值的 {int(sem['s6_low_conf'])} 条不进 S6，只列补充建议"
-                                                 if sem and sem.get("s6_low_conf") else ""))
+                extra = []
+                if sem and sem.get("s6_internal_skipped"):
+                    extra.append(f"文内互证跳过 {int(sem['s6_internal_skipped'])} 条")
+                if sem and sem.get("s6_low_conf"):
+                    extra.append(f"置信度低于阈值的 {int(sem['s6_low_conf'])} 条不进 S6，只列补充建议")
+                s6["note"] = "查证都已交卷" + ("；" + "；".join(extra) if extra else "")
         elif not s6_items:
             if sem and int(sem.get("s6_pending") or 0) > 0 and s5["state"] == "done":
                 s6.update(note=f"已定、置信度达标的候选还有 {int(sem['s6_pending'])} 条没打包查证", action=_run_actions("s6"))
+            elif s5["state"] == "done" and sem and int(sem.get("s6_pending") or 0) == 0 and (
+                    int(sem.get("s6_internal_skipped") or 0) > 0 or int(sem.get("s5_low_conf") or 0) > 0):
+                n_int = int(sem.get("s6_internal_skipped") or 0)
+                s6.update(state="done", label=STATE_LABEL["done"], action="",
+                          note=(f"文内互证条目（{n_int} 条）已跳过 S6 重复查证，无需额外查证任务"
+                                if n_int else "无达到查证阈值的候选，无需 S6 查证"))
             else:
                 s6["note"] = ("等两遍复核与仲裁收口后才生成查证任务" if s5["state"] != "done" else
                               "查证任务尚未生成" + ("" if sem else "（没有派单板，无法确认是否都已派发）"))

@@ -419,7 +419,8 @@ def _to_3sig(x):
     if x == 0:
         return "0"
     d = 3 - int(math.floor(math.log10(abs(x)))) - 1
-    d = max(d, 0)
+    if d < 0:
+        return str(int(round(x, d)))
     return ("%." + str(d) + "f") % round(x, d)
 
 
@@ -482,15 +483,23 @@ POW10_CN = {3: "千", 4: "万", 5: "十万", 6: "百万", 7: "千万", 8: "亿",
             9: "十亿", 10: "百亿", 11: "千亿", 12: "万亿"}
 
 
+_SUP_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+
+
 def _scan_pow10(fulltext):
     hits = []
-    pat_x = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*[×x*]\s*10(\d{1,2})(?![\d.])")
+    # 兼容三种写法：Word 上标丢失后的平文 ×104、脱字符 ×10^8、lib_docx 换算后的 Unicode 上标 ×10⁸
+    pat_x = re.compile(
+        r"(\d[\d,]*(?:\.\d+)?)\s*[×x*]\s*10"
+        r"(?:\^?\s*(\d{1,2})(?![\d.])|\s*([⁰¹²³⁴⁵⁶⁷⁸⁹]{1,2})(?![⁰¹²³⁴⁵⁶⁷⁸⁹]))"
+    )
     pat_txt = re.compile(r"10\s*的\s*(\d{1,2})\s*次方")
     for line in fulltext.splitlines():
         mloc = re.match(r"\s*(P\d+)", line)
         loc = mloc.group(1) if mloc else ""
         for m in pat_x.finditer(line):
-            exp = int(m.group(2))
+            raw_exp = m.group(2) if m.group(2) is not None else m.group(3).translate(_SUP_DIGITS)
+            exp = int(raw_exp)
             if exp not in POW10_CN:
                 continue
             s, e = m.span()

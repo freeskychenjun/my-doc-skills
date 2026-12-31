@@ -399,5 +399,75 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(fm._condition(t2, t2.index("设计洪水位")), "下游十年一遇")
 
 
+class P2MultiObjectAndSubDamTests(unittest.TestCase):
+    """2026大纲实测 P2 回归：多对象非水库设施排除、同类泛词不误拆分、同级他对象章节排除、主副坝分体不报假冲突、换算单位展示。"""
+
+    def test_same_area_repeated_with_verb_prefix_does_not_go_pending(self):
+        # 2026大纲 P1214：同段先后出现“柘林水库”与“批复柘林水库”以及“土坝水库/河川水库”泛词
+        d = doc([
+            P(0, "柘林水库是一座大型水电工程。1999年国家批复柘林水库扩建工程。"
+                 "水库正常蓄水位65.0m，设计洪水位70.13m，校核洪水位73.01m，是目前国内已建成的土坝水库，为多年调节河川水库。",
+              "编制区域概况 / 柘林水库"),
+            P(1, "本报告同时介绍东港水库与郭家滩水电站。", "编制区域概况 / 综述"),
+        ])
+        m, by, conflicts, att, _ = run(d, "柘林水库")
+        self.assertEqual(att["pending"], [])
+        self.assertEqual(where(m, "正常蓄水位"), [("P0000", 65.0)])
+        self.assertEqual(where(m, "设计洪水位"), [("P0000", 70.13)])
+        self.assertEqual(where(m, "校核洪水位"), [("P0000", 73.01)])
+        self.assertEqual(conflicts, [])
+
+    def test_non_reservoir_facilities_regional_agg_and_sibling_sections_excluded(self):
+        d = doc([
+            P(0, "柘林水库坝址以上集水面积9340km²，设计洪水位70.13m。", "编制区域概况 / 柘林水库"),
+            P(1, "信江双港航运枢纽工程位于下游3km，坝址控制流域面积21841km²。工程正常蓄水位12.0m，设计洪水位21.48m，总库容10.639亿m³。",
+              "编制区域概况 / 鄱阳县"),
+            P(2, "已建水库249座，总库容3.76亿m³。", "编制区域概况 / 乐平市"),
+            P(3, "新建文博排涝站，集雨面积0.6km²。", "编制区域概况 / 婺源县"),
+            P(4, "电站总库容2620万m³，正常蓄水位107.50m，设计洪水位110.28m。", "编制区域概况 / 北岸水"),
+            P(5, "另有清华水库、段莘水库、郭家滩水电站。", "编制区域概况 / 综述"),
+        ])
+        m, by, conflicts, att, _ = run(d, "柘林水库")
+        self.assertEqual(conflicts, [])
+        self.assertEqual(where(m, "集雨面积"), [("P0000", 9340.0)])
+        self.assertEqual(where(m, "设计洪水位"), [("P0000", 70.13)])
+        self.assertEqual(where(m, "总库容"), [])
+        self.assertGreaterEqual(att["excluded_other_object"], 6)
+
+    def test_sub_dam_structures_disjoint_no_conflict_but_same_dam_conflicts(self):
+        # 主坝与Ⅰ/Ⅱ/Ⅲ副坝分体取值不报冲突
+        d = doc([
+            P(0, "主坝坝顶高程73.5m，最大坝高63.5m。", "编制区域概况 / 柘林水库"),
+            P(1, "Ⅰ副坝坝顶高程73.4m，最大坝高20.7m。", "编制区域概况 / 柘林水库"),
+            P(2, "Ⅱ副坝坝顶高程74.8m，最大坝高3m。", "编制区域概况 / 柘林水库"),
+            P(3, "Ⅲ副坝坝顶高程73.4m，最大坝高18.4m。", "编制区域概况 / 柘林水库"),
+        ])
+        _, by, conflicts, _, _ = run(d, "柘林水库")
+        self.assertEqual(conflicts, [])
+        self.assertEqual(by["坝顶高程"]["status"], "sub_object_multi")
+        self.assertEqual(by["最大坝高"]["status"], "sub_object_multi")
+
+        # 若同一座主坝出现两个不同高程，必须照常报冲突！
+        d2 = doc([
+            P(0, "主坝坝顶高程73.5m。", "编制区域概况 / 柘林水库"),
+            P(1, "主坝坝顶高程74.2m。", "编制区域概况 / 柘林水库"),
+        ])
+        _, by2, conflicts2, _, _ = run(d2, "柘林水库")
+        self.assertEqual(len(conflicts2), 1)
+        self.assertEqual(conflicts2[0]["key"], "坝顶高程")
+
+    def test_scaled_unit_conflict_summary_displays_original_and_converted_unit(self):
+        d = doc([
+            P(0, "甲水库总库容10.639亿m³。"),
+            P(1, "甲水库总库容2620万m³。"),
+        ])
+        _, _, conflicts, _, _ = run(d, "甲水库")
+        self.assertEqual(len(conflicts), 1)
+        s = conflicts[0]["summary"]
+        self.assertIn("10.639亿m³（折合106390万m3）", s)
+        self.assertNotIn("10.639万m3", s)
+        self.assertIn("2620万m3", s)
+
+
 if __name__ == "__main__":
     unittest.main()

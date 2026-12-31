@@ -72,8 +72,19 @@ def read_arbitrated(run: Path, files=None) -> set:
     return done
 
 
+def needs_arbitration(decs: set, sev: str = "") -> bool:
+    """两遍结论不一致时是否真的需要第 3 个仲裁者：
+    - 涉及 drop（keep/drop 或 downgrade/drop）：存在是否成立的根本分歧，必须仲裁；
+    - 仅 keep vs downgrade（两遍均认定问题成立）：A 级重大问题仍仲裁；非 A 级由规则保守取 downgrade，免去无效仲裁。"""
+    if len(decs) <= 1:
+        return False
+    if "drop" in decs:
+        return True
+    return str(sev or "").upper() == "A"
+
+
 def conflicts(run: Path, files=None, arbitrated=None) -> list:
-    """两遍都投了票、结论不一样、还没有仲裁结论的候选（带两遍意见和候选证据）。
+    """两遍都投了票、需仲裁且还没有仲裁结论的候选（带两遍意见和候选证据）。
     派单板流水用（2026-12-23）：某一批两遍交齐就能出仲裁片，不必等全部 S5 交齐。
     files 给了只读这些产出——没交卷的 worker 还在整体重写输出文件，读它会读到半截票。"""
     votes = read_votes(run, files)
@@ -83,9 +94,10 @@ def conflicts(run: Path, files=None, arbitrated=None) -> list:
     for k, vs in votes.items():
         if len(vs) < 2 or k in done:
             continue
-        if len({v['decision'] for v in vs}) == 1:
-            continue
+        decs = {v['decision'] for v in vs}
         c = packets.get(k, {})
+        if not needs_arbitration(decs, c.get('sev')):
+            continue
         item = {
             'candidate_key': k, 'loc': c.get('loc'), 'quote': c.get('quote'),
             'detail': c.get('detail'), 'suggest': c.get('suggest'),
@@ -104,19 +116,20 @@ def conflicts(run: Path, files=None, arbitrated=None) -> list:
 
 
 def build(run: Path):
-    out_dir = run / 'tasks' / 'out'
     votes = read_votes(run)   # key -> [(voter, decision, reason, new_sev)]
     packets = read_packets(run)
     pdir = run / 'tasks' / 's5_packets'
-    agree, conflict, single = [], [], []
+    agree, auto_downgrade, conflict, single = [], [], [], []
     for k, vs in votes.items():
         decs = {v['decision'] for v in vs}
+        c = packets.get(k, {})
         if len(vs) < 2:
             single.append(k)
         elif len(decs) == 1:
             agree.append(k)
+        elif not needs_arbitration(decs, c.get('sev')):
+            auto_downgrade.append(k)
         else:
-            c = packets.get(k, {})
             ev = c.get('evidence') or {}
             conflict.append({
                 'candidate_key': k, 'loc': c.get('loc'), 'quote': c.get('quote'),
@@ -126,8 +139,9 @@ def build(run: Path):
                 'votes': vs,
             })
     res = {'schema': 'dr-dr/s5-arbitration@1',
-           'summary': {'total': len(votes), 'agree': len(agree), 'conflict': len(conflict), 'single_pass': len(single)},
-           'agree': agree, 'single_pass': single, 'conflicts': conflict}
+           'summary': {'total': len(votes), 'agree': len(agree), 'auto_downgrade': len(auto_downgrade),
+                       'conflict': len(conflict), 'single_pass': len(single)},
+           'agree': agree, 'auto_downgrade': auto_downgrade, 'single_pass': single, 'conflicts': conflict}
     (pdir / 'arbitration.json').write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding='utf-8')
     print('[build_s5_arbitration]', res['summary'])
     for c in conflict[:10]:

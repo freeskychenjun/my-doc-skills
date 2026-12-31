@@ -800,24 +800,27 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
         return []
     specs += _merge_specs(run, board, s4, notes)
 
-    # ---- S5 两遍复核：S4 交一组就打一包，攒够一批或槽位即将空闲就发 ----
+    # ---- S5 两遍复核：S4 交一组就打一包，攒够一批或槽位即将空闲就发；低于 MIN_CONFIDENCE 的直接跳过 S5 ----
     s4_done = _all_done(board, "S4")
     files_s4 = _complete_outputs(board, "S4")
     idle_for_s5 = _idle_slots(board) > 0
     if files_s4 and not sem.get("s5_flushed") and _changed(sem, "s5_seen", files_s4 + [str(s4_done), f"idle:{int(idle_for_s5)}"]):
         try:
             pick = None if s4_done else files_s4      # 收口那一次扫全部产出，别处（非派单）产出的候选也收进来
-            packets, _sk = build_s5_packets.collect_packets(run, pick)
+            packets, _sk, _low_s5 = build_s5_packets.collect_packets(run, pick, min_confidence=MIN_CONFIDENCE)
             have = build_s5_packets.existing_keys(run / "tasks" / "s5_packets")
             n_new = sum(1 for x in packets if x["candidate_key"] not in have)
+            sem["s5_low_conf"] = len(_low_s5)
             early_s5 = (not s4_done) and idle_for_s5 and (n_new < S5_BATCH) and (n_new >= S5_EARLY_MIN)
-            if n_new >= S5_BATCH or (s4_done and n_new) or early_s5:
+            if n_new >= S5_BATCH or (s4_done and (n_new or _low_s5)) or early_s5:
                 idx = build_s5_packets.build(run, batch_size=S5_BATCH, max_bytes=S5_MAX_BYTES,
-                                             incremental=True, files=pick, keep_tail=bool(s4_done or early_s5))
+                                             incremental=True, files=pick, keep_tail=bool(s4_done or early_s5),
+                                             min_confidence=MIN_CONFIDENCE)
                 specs += _merge_specs(run, board, _s5_specs(run, idx, int(sem.get("s5_built") or 0)), notes)
                 sem["s5_built"] = len(idx.get("batches") or [])
                 sem["s5_batches"] = sem["s5_built"]
                 sem["s5_held"] = int(idx.get("held_tail") or 0)
+                sem["s5_low_conf"] = len(idx.get("skipped_low_confidence") or [])
             sem["s5_pending"] = n_new
             if s4_done:
                 sem["s5_flushed"] = True
@@ -878,21 +881,26 @@ def _sync_semantic(run: Path, board: dict, notes: list[str]) -> list[dict]:
     idle_for_s6 = _idle_slots(board) > 0
     if files_v and _changed(sem, "s6_seen", files_v + [str(settled), f"idle:{int(idle_for_s6)}"]):
         try:
-            items, _unres, _low = build_s6_packets.collect_items(run, min_confidence=MIN_CONFIDENCE, files=files_v)
-            have = {str(k) for b in (build_s6_packets.load(run / "tasks" / "s6_packets" / "index.json", {}) or {})
-                    .get("batches") or [] for k in b.get("keys") or []}
+            items, _unres, _low, _skip_int = build_s6_packets.collect_items(
+                run, min_confidence=MIN_CONFIDENCE, files=files_v, skip_internal=True, return_internal=True)
+            s6_idx = build_s6_packets.load(run / "tasks" / "s6_packets" / "index.json", {}) or {}
+            have = {str(k) for b in s6_idx.get("batches") or [] for k in b.get("keys") or []}
+            have_int = {str(k) for k in s6_idx.get("skipped_internal_verified") or []}
             todo = [x for x in items if x["candidate_key"] not in have]
+            new_int = [k for k in _skip_int if k not in have_int]
             sem["s6_low_conf"] = len(_low)
             sem["s6_unresolved"] = len(_unres)
+            sem["s6_internal_skipped"] = len(have_int | set(_skip_int))
             early_s6 = (not settled) and idle_for_s6 and (len(todo) < S6_BATCH) and (len(todo) >= S6_EARLY_MIN)
-            if len(todo) >= S6_BATCH or (settled and todo) or early_s6:
+            if len(todo) >= S6_BATCH or (settled and (todo or new_int)) or early_s6:
                 idx = build_s6_packets.build(run, batch_size=S6_BATCH, min_confidence=MIN_CONFIDENCE,
                                              max_bytes=S6_MAX_BYTES, incremental=True, files=files_v,
-                                             keep_tail=bool(settled or early_s6))
+                                             keep_tail=bool(settled or early_s6), skip_internal=True)
                 specs += _merge_specs(run, board, _s6_specs(run, idx, int(sem.get("s6_built") or 0)), notes)
                 sem["s6_built"] = len(idx.get("batches") or [])
                 sem["s6_batches"] = sem["s6_built"]
                 sem["s6_held"] = int(idx.get("held_tail") or 0)     # 零头没打包：下次轮询仍算在待打包里
+                sem["s6_internal_skipped"] = len(idx.get("skipped_internal_verified") or [])
                 todo = []
             sem["s6_pending"] = len(todo)
             sem["last_error"] = ""

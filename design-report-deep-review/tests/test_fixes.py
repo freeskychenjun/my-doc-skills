@@ -871,5 +871,94 @@ class BuildRewritesProtectTests(unittest.TestCase):
                          (1, ["POL-2"]))                                   # 但留下记录
 
 
+class DeterministicP0FixTests(unittest.TestCase):
+    """2026大纲实测暴露的 3 项确定性缺陷回归：四级题注截断、Unicode 上标 10^n 漏检、大整数有效数字不修约。"""
+
+    def test_four_level_caption_numbering(self):
+        import lib_docx
+        import deterministic_checks as dc
+        lines = [
+            "表 6.2.1.1-1 婺源县计算边界",
+            "表 6.2.1.1-2 婺源县设计洪峰",
+            "表 6.2.1.2-1 德兴市计算边界",
+            "表 6.2.1.2-2 德兴市设计洪峰",
+            "图 6.2.1.1-1 婺源县计算范围",
+            "图 6.2.1.2-1 德兴市计算范围",
+            "图 6.3-1 示意图一",
+            "图 6.3-3 示意图三",
+        ]
+        caps = []
+        for idx, text in enumerate(lines):
+            for m in lib_docx.CAPTION_RE.finditer(text):
+                is_def = bool(lib_docx.CAPTION_DEF_RE.match(text)) or text.strip().startswith(m.group(0))
+                caps.append({"type": m.group(1), "num": m.group(2), "text": m.group(3).strip(),
+                             "is_def": is_def, "para_idx": f"P{idx:04d}", "raw": m.group(0)})
+        self.assertEqual([c["num"] for c in caps[:4]], ["6.2.1.1-1", "6.2.1.1-2", "6.2.1.2-1", "6.2.1.2-2"])
+        res = dc.check_numbering(caps)
+        self.assertEqual(res["表"]["issues"], [])                 # 四级节号不再误判为 6.2.1 重复编号
+        self.assertEqual(len(res["图"]["issues"]), 1)             # 真间断仍能报出
+        self.assertEqual((res["图"]["issues"][0]["prefix"], res["图"]["issues"][0]["type"]), ("6.3", "编号间断"))
+
+    def test_std001_detects_unicode_superscript_pow10(self):
+        import deterministic_checks as dc
+        fulltext = (
+            "P0001 多年平均产水量8.42×10⁸m³，水力资源理论蕴藏量2.04×10⁴kW。\n"
+            "P0002 另有平文写法0.27×104t及脱字符1.5×10^8m³；极小坡降1.2×10⁻³不属大数单位。\n"
+        )
+        hits = dc._scan_pow10(fulltext)
+        self.assertEqual([(h["value"], h["exp"]) for h in hits], [
+            ("8.42×10⁸", 8), ("2.04×10⁴", 4), ("0.27×104", 4), ("1.5×10^8", 8),
+        ])
+        res = dc.check_numbers([{"key": "bigunits", "raw": "5640万", "para_idx": "P0003", "context": ""}], fulltext)
+        self.assertTrue(res["std001_bigunit"]["mixed_form"])
+        self.assertEqual(res["std001_bigunit"]["pow10_count"], 4)
+
+    def test_std003_rounds_large_integers_to_3_sig_figs(self):
+        import deterministic_checks as dc
+        self.assertEqual(dc._to_3sig(11270), "11300")
+        self.assertEqual(dc._to_3sig(15880), "15900")
+        self.assertEqual(dc._to_3sig(1234), "1230")
+        self.assertEqual(dc._to_3sig(410.72), "411")
+        self.assertEqual(dc._to_3sig(82.05), "82.0")
+        self.assertEqual(dc._to_3sig(0.01234), "0.0123")
+
+
+class WritebackMinSevTests(unittest.TestCase):
+    """P2：--writeback-min-sev 支持按严重度过滤 Word 批注（如仅写 A/B 级，C 级留报告），且终检口径一致。"""
+
+    def test_attach_and_verify_respect_writeback_min_sev(self):
+        from docx import Document
+        run = SELFTEST / "wb_min_sev"
+        shutil.rmtree(run, ignore_errors=True)
+        (run / "extract").mkdir(parents=True)
+        (run / "writeback").mkdir(parents=True)
+        src = run / "src.docx"
+        d = Document()
+        texts = ["第一段正文内容。", "第二段正文内容。", "第三段正文内容。"]
+        for t in texts:
+            d.add_paragraph(t)
+        d.save(str(src))
+        paras = [{"pid": f"P{i:04d}", "ix": i, "kind": "body", "text": t} for i, t in enumerate(texts)]
+        (run / "extract/doc.json").write_text(json.dumps({"paragraphs": paras, "tables": []}, ensure_ascii=False), encoding="utf-8")
+        (run / "extract/meta.json").write_text(json.dumps({"docx_path": str(src)}, ensure_ascii=False), encoding="utf-8")
+        (run / "run_config.json").write_text(json.dumps({"writeback_min_sev": "B"}, ensure_ascii=False), encoding="utf-8")
+        issues = [
+            {"id": "I0001", "sev": "A", "loc": ["P0000"], "quote": texts[0], "detail": "A级问题", "suggest": "改", "fix": "comment"},
+            {"id": "I0002", "sev": "B", "loc": ["P0001"], "quote": texts[1], "detail": "B级问题", "suggest": "改", "fix": "comment"},
+            {"id": "I0003", "sev": "C", "loc": ["P0002"], "quote": texts[2], "detail": "C级体例", "suggest": "改", "fix": "comment"},
+        ]
+        (run / "issues.json").write_text(json.dumps(issues, ensure_ascii=False), encoding="utf-8")
+        out = run / "out.docx"
+        r1 = run_py([ROOT / "scripts/writeback/attach_comments.py", "--run", run, "--in", src, "--out", out, "--min-sev", "B"])
+        self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+        att = json.loads((run / "writeback/attach_report.json").read_text(encoding="utf-8"))
+        self.assertEqual((att["writeback_min_sev"], att["filtered_by_sev"], att["comments_added"]), ("B", 1, 2))
+        r2 = run_py([ROOT / "scripts/writeback/verify_revisions.py", "--run", run, "--docx", out])
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        vr = json.loads((run / "writeback/verify_report.json").read_text(encoding="utf-8"))
+        self.assertTrue(vr["ok"])
+        self.assertEqual((vr["comments_written"], vr["expected_comments_total"]), (2, 2))
+
+
 if __name__ == "__main__":
     unittest.main()

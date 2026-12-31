@@ -514,6 +514,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--yes", "-y", action="store_true",
                     help="表示已获用户确认、接受这些选择/默认，不交互确认；非交互且未 --yes 时脚本会打印待确认清单并退出（exit 2），不静默按默认值开跑")
     ap.add_argument("--no-writeback", action="store_true", help="只跑到问题单，不写回 docx（调试；只对本次生效，不沿用）")
+    ap.add_argument("--writeback-min-sev", choices=["A", "B", "C", "D"], default="D",
+                    help="写回 Word 批注的最低严重度（默认 D=全部写回；大报告批注过多时可设 B，只把 A/B 级写入 Word，C 级保留在 HTML/MD 报告）")
     ap.add_argument("--skip-gate", action="store_true", help="跳过质量门禁（调试；只对本次生效，不沿用）")
     ap.add_argument("--semantic-min-confidence", type=float, default=None,
                     help="语义回收的置信度阈值（不给时沿用已确认的值，新目录默认 0.70；调低后 S5 保留的低置信候选也能进问题单）")
@@ -698,11 +700,14 @@ def main(argv=None):
         "started_at": started,
         "open": open_on, "open_writeback": open_wb, "open_tier": open_tier,
         "semantic_min_confidence": float(min_conf),
+        "writeback_min_sev": str(getattr(a, "writeback_min_sev", "D") or "D").upper(),
         "source": {"path": src["path"], "sha256": src["sha256"], "size": src["size"],
                    "bound_at": old_src.get("bound_at") or started},
         # 调试开关与本次动作只对本次生效，不沿用
         "last_run": {"semantic_collect": bool(a.semantic_collect), "skip_gate": bool(a.skip_gate),
-                     "no_writeback": bool(a.no_writeback), "started_at": started},
+                     "no_writeback": bool(a.no_writeback),
+                     "writeback_min_sev": str(getattr(a, "writeback_min_sev", "D") or "D").upper(),
+                     "started_at": started},
     })
     cfg.pop("finished_at", None)
     cfg.pop("exit_code", None)
@@ -930,8 +935,10 @@ def main(argv=None):
                 {"mode": "polish", "total": 0, "written": 0, "skipped": 0, "flagged": 0,
                  "output": str(stage)}, ensure_ascii=False, indent=1), encoding="utf-8")
         final = out / f"{docx.stem}-校审修订.docx"
+        wb_min_sev = str(getattr(a, "writeback_min_sev", "D") or "D").upper()
         rc = r.step("6/8 挂批注 (attach_comments)", [PY, ROOT / "scripts/writeback/attach_comments.py",
-                                                   "--run", out, "--in", stage, "--out", final])
+                                                   "--run", out, "--in", stage, "--out", final,
+                                                   "--min-sev", wb_min_sev])
         if rc != 0:
             return finish(rc, "[FAIL] attach_comments 失败")
         att = load(out / "writeback" / "attach_report.json", {}) or {}

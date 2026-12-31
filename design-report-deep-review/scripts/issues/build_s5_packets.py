@@ -182,8 +182,10 @@ def _chunk(items, max_count, max_bytes=0, min_count=8):
     return batches
 
 
-def collect_packets(run: Path, files=None):
-    """把 S4 候选（以及强条、计算命题按回收器口径转成的候选）逐条配上证据。files 给了只读这些产出文件。"""
+def collect_packets(run: Path, files=None, min_confidence: float = 0.0):
+    """把 S4 候选（以及强条、计算命题按回收器口径转成的候选）逐条配上证据。files 给了只读这些产出文件。
+    min_confidence > 0 时，置信度低于阈值的候选不打包进 S5（回收时直接列为低置信补充建议），返回
+    (packets, skipped, low_conf)——为兼容旧调用，默认 min_confidence=0.0 时仍返回 2 元组。"""
     doc = sc.load(run / 'extract' / 'doc.json', {}) or {}
     docidx = sc.doc_index(doc)
     calc_checks = sc.load(run / 'calc' / 'calc_checks.json', None)
@@ -195,7 +197,7 @@ def collect_packets(run: Path, files=None):
 
     out_dir = run / 'tasks' / 'out'
     paths = [Path(f) if Path(f).is_absolute() else run / f for f in files] if files else sorted(out_dir.glob('*.json'))
-    packets, skipped = [], []
+    packets, skipped, low_conf = [], [], []
     for p in paths:
         low = p.stem.lower()
         if low.startswith(('s5', 's6', 's6b')):
@@ -218,6 +220,9 @@ def collect_packets(run: Path, files=None):
             if reasons:
                 skipped.append({'candidate_key': ck, 'reasons': reasons})
                 continue
+            if min_confidence and float(c.get('confidence') or 0) < float(min_confidence):
+                low_conf.append(ck)
+                continue
             loc0 = locs[0]
             ev = (_para_evidence(doc, docidx, loc0, quote) if loc0.startswith('P')
                   else _table_evidence(doc, loc0, quote))
@@ -229,6 +234,7 @@ def collect_packets(run: Path, files=None):
             pkt = {
                 'candidate_key': ck, 'task': task_id,
                 'sev': c.get('sev'), 'evi': c.get('evi'), 'confidence': c.get('confidence'),
+                'req': c.get('req') or '',
                 'req_name': c.get('req_name') or '',
                 'loc': locs, 'quote': quote,
                 'detail': detail, 'suggest': suggest,
@@ -243,6 +249,8 @@ def collect_packets(run: Path, files=None):
             if search_prev:
                 pkt['search_preview'] = search_prev
             packets.append(pkt)
+    if min_confidence:
+        return packets, skipped, low_conf
     return packets, skipped
 
 
@@ -252,11 +260,16 @@ def existing_keys(pdir: Path) -> set:
 
 
 def build(run: Path, batch_size: int = 32, max_bytes: int = S5_MAX_BYTES, incremental: bool = False, files=None,
-          keep_tail: bool = True):
+          keep_tail: bool = True, min_confidence: float = 0.0):
     """keep_tail=False（派单板流水时用）：末尾那个不到半批的零头先不打包，留给后面的候选凑成一批——
-    反正最后一批都要等最后一组 S4 交卷才发得出去，零头早发只会多出两个任务、各担一份固定开销。"""
+    反正最后一批都要等最后一组 S4 交卷才发得出去，零头早发只会多出两个任务、各担一份固定开销。
+    min_confidence > 0 时，置信度低于阈值的候选跳过 S5 并记入 index.json 的 skipped_low_confidence。"""
     run = Path(run)
-    packets, skipped = collect_packets(run, files)
+    if min_confidence:
+        packets, skipped, low_conf = collect_packets(run, files, min_confidence=min_confidence)
+    else:
+        packets, skipped = collect_packets(run, files)
+        low_conf = []
     pdir = run / 'tasks' / 's5_packets'
     pdir.mkdir(parents=True, exist_ok=True)
     idx = sc.load(pdir / 'index.json', {}) or {}
@@ -268,6 +281,8 @@ def build(run: Path, batch_size: int = 32, max_bytes: int = S5_MAX_BYTES, increm
         have = {k for b in old_batches for k in b.get('keys') or []}
         packets = [x for x in packets if x['candidate_key'] not in have]
         skipped = list(idx.get('skipped_invalid') or []) + skipped
+        low_conf = list(dict.fromkeys(list(idx.get('skipped_low_confidence') or []) + low_conf))
+        low_conf = [k for k in low_conf if k not in have]
     # 增量模式下同一份产出会被看多次：没过校验的、引文不在可见范围的，按 key 去重
     skipped = list({s['candidate_key']: s for s in skipped}.values())
     batches = list(old_batches)
@@ -284,17 +299,19 @@ def build(run: Path, batch_size: int = 32, max_bytes: int = S5_MAX_BYTES, increm
         batches.append({'file': f'tasks/s5_packets/{name}', 'count': len(chunk),
                         'keys': [x['candidate_key'] for x in chunk]})
     total = sum(x['count'] for x in batches)
-    outside = list(dict.fromkeys(list(idx.get('quote_outside_evidence') or []) if incremental else [] +
+    outside = list(dict.fromkeys((list(idx.get('quote_outside_evidence') or []) if incremental else []) +
                                  [x['candidate_key'] for x in packets if x.get('quote_outside_evidence')]))
     index = {'schema': 'dr-dr/s5-packets@1', 'total': total, 'batch_size': batch_size, 'max_bytes': max_bytes,
-             'batches': batches, 'skipped_invalid': skipped, 'quote_outside_evidence': outside,
-             'held_tail': held}
+             'min_confidence': min_confidence,
+             'batches': batches, 'skipped_invalid': skipped, 'skipped_low_confidence': low_conf,
+             'quote_outside_evidence': outside, 'held_tail': held}
     (pdir / 'index.json').write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding='utf-8')
     n_out = len(index['quote_outside_evidence'])
     added = f'；本次新增 {sum(x["count"] for x in batches[len(old_batches):])} 条' if incremental else ''
+    low_note = f'；置信度 < {min_confidence} 跳过 S5 共 {len(low_conf)} 条' if low_conf else ''
     print(f'[build_s5_packets] 候选 {total} 条 → {len(batches)} 批（每批 ≤{batch_size}'
           + (f' 且 ≤{max_bytes // 1024}KB' if max_bytes else '') + f'{added}）；'
-          + f'基础校验未通过 {len(skipped)} 条（不会进入 S5）；'
+          + f'基础校验未通过 {len(skipped)} 条（不会进入 S5）{low_note}；'
           + f'引文不在证据可见范围 {n_out} 条（已标 quote_outside_evidence，复核须读完整表/段）')
     for b in batches[len(old_batches):]:
         print(f"   {b['file']}: {b['count']} 条")
@@ -306,9 +323,12 @@ def main():
     ap.add_argument('--run', required=True)
     ap.add_argument('--batch-size', type=int, default=32)
     ap.add_argument('--max-bytes', type=int, default=S5_MAX_BYTES, help='一批的字节数上限（0 表示不限）')
+    ap.add_argument('--min-confidence', type=float, default=0.0,
+                    help='低于该置信度的候选跳过 S5（直接列为低置信补充建议）')
     ap.add_argument('--incremental', action='store_true', help='保留已有批次，只为还没打包的候选追加新批')
     a = ap.parse_args()
-    build(Path(a.run).resolve(), max(1, a.batch_size), max(0, a.max_bytes), a.incremental)
+    build(Path(a.run).resolve(), max(1, a.batch_size), max(0, a.max_bytes), a.incremental,
+          min_confidence=max(0.0, a.min_confidence))
     return 0
 
 

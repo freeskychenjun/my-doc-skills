@@ -311,9 +311,11 @@ class SquadPipelineTests(unittest.TestCase):
         # 某一批两遍交齐：7 条冲突够 ARB_MIN 就出仲裁片，24 条定了的够 S6_BATCH 就进 S6——都不等 S4-beta
         self.assertEqual([a["task_id"] for a in r["assignments"]], ["S5-arb-b01", "S6-verify-b01"])
         self.assertEqual(r["semantic_phase"], "s4")
+        s5 = read(run / "tasks/s5_packets/index.json")
+        self.assertEqual(s5["skipped_low_confidence"], [keys[24]])     # 低置信：入口直接跳过 S5 和 S6，回收时进补充建议
         s6 = read(run / "tasks/s6_packets/index.json")
         self.assertEqual(s6["batches"][0]["keys"], keys[:24])
-        self.assertEqual(s6["skipped_low_confidence"], [keys[24]])     # 低置信：不查证，回收时进补充建议
+        self.assertEqual(s6["skipped_low_confidence"], [])
         self.assertEqual(s6["min_confidence"], squad.MIN_CONFIDENCE)
         self.assertEqual(read(run / "tasks/squad/inputs/S5-arb-b01.json")["conflicts"][0]["candidate_key"], keys[25])
         book = (run / "tasks/squad/prompts/S6-verify-b01.md").read_text(encoding="utf-8")
@@ -336,6 +338,7 @@ class SquadPipelineTests(unittest.TestCase):
         self.assertEqual(r["semantic_phase"], "collected")
         self.assertEqual(r["counts"]["complete"], 9)                # 2 组 S4 + 4 遍 S5 + 1 片仲裁 + 2 批 S6
         sup = {x["candidate_key"]: x for x in read(run / "supplements.json")}
+        self.assertEqual(sup[keys[24]]["s5"]["decision"], "skipped_low_conf")
         self.assertEqual(sup[keys[24]]["s6"]["state"], "not_run")
         self.assertLess(sup[keys[24]]["confidence"], squad.MIN_CONFIDENCE)
         self.assertTrue((run / "tasks/s5_packets/arbitration.json").exists())      # 两遍对照的完整记录（审计用）

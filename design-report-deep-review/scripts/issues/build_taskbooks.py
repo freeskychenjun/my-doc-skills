@@ -47,9 +47,14 @@ for _s in (sys.stdout, sys.stderr):
         pass
 
 MIN_TASK_BYTES = 3 * 1024       # 极小块下限（兼容旧口径）
-TARGET_TASK_BYTES = 18 * 1024   # 目标单组 JSON 字节数（约 45–70 段，避免过碎导致固定开销放大）
-MAX_TASK_BYTES = 36 * 1024      # 并组上限（单块本身超限时独立成组）
-MAX_TASK_PARAS = 120            # 并组段落数上限（远低于 400 段硬限，保住模型注意力精度）
+TARGET_TASK_BYTES = 18 * 1024   # 中小文档目标单组 JSON 字节数（约 45–70 段）
+MAX_TASK_BYTES = 36 * 1024      # 中小文档并组 JSON 上限（单块本身超限时独立成组）
+MAX_TASK_PARAS = 120            # 中小文档并组段落数上限（远低于 400 段硬限，保住模型注意力精度）
+# 超大文档（正文渲染体量 > 200KB，如 2026 大纲 475KB / 2584 段）：按正文文本字节并组，避免 JSON 元数据膨胀把文档切得过碎
+LARGE_DOC_PROSE_BYTES = 200 * 1024
+TARGET_PROSE_BYTES = 24 * 1024  # 超大文档目标单组正文 ~24KB（约 100–130 段）
+MAX_PROSE_BYTES = 42 * 1024     # 超大文档单组正文上限 ~42KB
+LARGE_MAX_PARAS = 180           # 超大文档单组段落上限（仍远低于 400 段硬限）
 DEFAULT_SLOTS = 4
 BODY_TABLE_ROWS, BODY_CELL_MAX, BODY_MAX_CHARS = 12, 40, 60000
 STRONG_CAT = "强制性条文检查"
@@ -124,11 +129,29 @@ def _choose_group_count(n: int, total_b: int, total_p: int, k_min: int,
     return max(k_min, min(n, k))
 
 
+def _block_prose_bytes(b: dict) -> int:
+    """估算章节块实际嵌入任务书的正文字节数（不含 JSON 键名等结构开销）。"""
+    if b.get("prose_bytes") is not None:
+        return max(1, int(b["prose_bytes"]))
+    paras = b.get("paragraphs")
+    if not isinstance(paras, list):
+        return 0
+    total = sum(len(str(p.get("text") or "").encode("utf-8")) for p in paras if isinstance(p, dict))
+    for t in b.get("tables") or []:
+        if not isinstance(t, dict):
+            continue
+        for row in (t.get("grid") or [])[:BODY_TABLE_ROWS]:
+            total += sum(len(str(cell or "")[:BODY_CELL_MAX].encode("utf-8")) for cell in (row or []))
+    return max(1, total)
+
+
 def group_blocks(blocks, slots: int = DEFAULT_SLOTS, target_bytes: int = TARGET_TASK_BYTES,
                  max_bytes: int = MAX_TASK_BYTES, max_paras: int = MAX_TASK_PARAS):
-    """把章节块按文档顺序均衡并成 S4 任务组（Phase 2 E4）：
+    """把章节块按文档顺序均衡并成 S4 任务组（Phase 2 E4 + 2026大纲超大文档按正文并组）：
       * 保持文档顺序、每块恰好属于一组（不动 CHxx.json，deep_chapters 门禁口径不变）；
-      * 目标单组 ~18KB / 45–70 段，上限 ≤36KB 且 ≤120 段（单块本身超限则独立成组）；
+      * 中小文档沿用目标 ~18KB JSON / ≤36KB / ≤120 段；
+      * 超大文档（正文 > 200KB 且采用默认阈值时）自动改按正文字节并组（目标 24KB、上限 42KB / 180 段），
+        既消除过碎冷启动开销，又让单组拥有跨节对照视野；
       * 组数尽量按并发槽位（默认 4）波次对齐，消除 1 个任务的孤立尾波；
       * 动态规划最小化各组体量方差，并轻微优先在同级一级章边界断开。
     返回 [[block, …], …]。"""
@@ -137,7 +160,19 @@ def group_blocks(blocks, slots: int = DEFAULT_SLOTS, target_bytes: int = TARGET_
         return []
     if n == 1:
         return [list(blocks)]
-    sizes = [max(1, int(b.get("json_bytes") or 0)) for b in blocks]
+    prose_sizes = [_block_prose_bytes(b) for b in blocks]
+    use_prose = (
+        target_bytes == TARGET_TASK_BYTES
+        and max_bytes == MAX_TASK_BYTES
+        and max_paras == MAX_TASK_PARAS
+        and all(x > 0 for x in prose_sizes)
+        and sum(prose_sizes) > LARGE_DOC_PROSE_BYTES
+    )
+    if use_prose:
+        sizes = prose_sizes
+        target_bytes, max_bytes, max_paras = TARGET_PROSE_BYTES, MAX_PROSE_BYTES, LARGE_MAX_PARAS
+    else:
+        sizes = [max(1, int(b.get("json_bytes") or 0)) for b in blocks]
     paras = [int(b.get("paragraph_count") or len(b.get("paragraphs") or [])) for b in blocks]
     tops = [str((b.get("heading_path") or [""])[0]) for b in blocks]
     total_b, total_p = sum(sizes), sum(paras)

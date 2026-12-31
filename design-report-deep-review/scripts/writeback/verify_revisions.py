@@ -171,10 +171,19 @@ def main():
             errs.append(f"润色 rewrite {r.get('id')} 改了数字 token")
     if rewrites and len(rewrites) != len(revise) + len(polish_rev):
         errs.append(f"rewrites {len(rewrites)} ≠ issue revise {len(revise)} + polish {len(polish_rev)}")
-    # 批注期望 = 每条 issue 一条 + 带 flag 的润色修订 + 仅存疑不改原文的润色段
+    # 批注期望 = 达到写回严重度门槛的批注类 issue + 全部修订类 issue（依据批注）+ 带 flag 的润色修订 + 仅存疑不改原文的润色段
+    _sev_rank = {"A": 0, "B": 1, "C": 2, "D": 3}
+    cfg_path = run / "run_config.json"
+    _cfg = jload(cfg_path) if cfg_path.exists() else {}
+    min_sev = str((_cfg.get("writeback_min_sev") if isinstance(_cfg, dict) else None) or "D").upper()
+    _limit = _sev_rank.get(min_sev, 3)
+    comment_expected_issues = sum(
+        1 for it in issues
+        if it.get("fix") == "revise" or _sev_rank.get(str(it.get("sev") or "C").upper(), 2) <= _limit
+    )
     polish_flag_revs = sum(1 for r in polish_rev if r.get("flags"))
     extra_count = len([e for e in extra_flags if str(e.get("flag") or "").strip()])
-    expected_comments = comments_before + len(issues) + polish_flag_revs + extra_count
+    expected_comments = comments_before + comment_expected_issues + polish_flag_revs + extra_count
     expected_revisions_total = len(expected_after)
 
     accept_mm, reject_mm = [], []

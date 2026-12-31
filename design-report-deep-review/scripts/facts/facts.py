@@ -84,6 +84,8 @@ _OBJ_HIT_RE = re.compile(r"([\u4e00-\u9fa5]{1,4}?)(?:水库|水电站|电站|大
 _OBJ_SUFFIX_RE = re.compile(r"(?:水库工程|水库|水电站|电站|大坝|枢纽)$")
 _OBJ_GENERIC_RE = re.compile(
     r"老旧|病险|中小型|小型|中型|大型|梯级|水库|水电站|电站|大坝|枢纽|部分|全部|各个|所有|各类|"
+    r"非线性|线性|已建|拟建|规划|在建|新建|扩建|土坝|土石坝|混凝土|均质|心墙|河川|山谷|平原|"
+    r"年调节|季调节|日调节|径流|抽水蓄能|蓄能|水力|处老|现有|现状|原有|历史|典型|上述|"
     r"相关|主要|重要|一般|其他|另外|以上|以下|控制|附近|周边|下游|上游|干流|支流|流域|渠道|坝后|"
     r"调节|保障|利用|联合|承接|收集|施工|分析|评估|提高|全面|根据|由于|考虑|情况|时候|以及|"
     r"一旦|加强|包括|参数|落实|结合|开展|增设|目前|保证|承担|确保|距离|满足|完善|守牢|进行|"
@@ -115,7 +117,23 @@ _GENERIC_HEADER = {"", "数值", "值", "指标", "数量", "取值", "结果", 
 # （“芦溪水文站位于…，控制流域面积331km2”“茅洲站（控制流域面积3110km2）”）：是站点的集水面积
 _STATION_TAIL = re.compile(r"(?:水文站|雨量站|水位站|测站|[^泵]站)$")
 _STATION_NAME = re.compile(r"[\u4e00-\u9fa5]{2,8}(?:水文站|雨量站|水位站)")
-_CATCHMENT_KW = re.compile(r"^(?:集雨面积|集水面积|[^，。；]{0,8}流域面积)")
+_CATCHMENT_KW = re.compile(r"^(?:[^，。；]{0,8}(?:集雨面积|集水面积|流域面积))")
+# 非水库类独立水利设施（航运枢纽、拦河坝、电排站、泵站等）：在多对象报告中不带“水库/电站”后缀，
+# 若不识别为他对象，它们的库容/水位/集雨面积会落入“未点名”而被塞进主水库名下（2026大纲实测 8/8 假冲突）
+_OTHER_FACILITY_RE = re.compile(
+    r"([\u4e00-\u9fa5]{2,10})(?:航运枢纽|水利枢纽|拦河坝|拦水坝|滚水坝|溢流坝|电排站|排涝站|泵站)"
+)
+_CATCHMENT_OTHER_RE = re.compile(
+    r"([\u4e00-\u9fa5]{2,8})(?:水流域|河流域|港流域|江流域|模型|涝区|河口断面|断面)"
+)
+# 区域汇总口径（“已建水库249座…总库容3.76亿m³”）：是多座水库合计，非单座水库参数
+_REGIONAL_AGG_RE = re.compile(
+    r"(?:已建|现有|现状|全县|全市|全区|流域内|共有|共计|建有)[^，。；]{0,6}(?:水库|水电站|电站)\s*\d+\s*座|"
+    r"\d+\s*座(?:大|中|小|各类)?[^，。；]{0,6}(?:水库|水电站|电站)"
+)
+# 同一水库的不同分建筑物（主坝/副坝/一二溢洪道）：各分建筑物的高程/坝高属于不同实体，不构成同口径冲突
+_SUB_DAM_RE = re.compile(r"(主坝|[ⅠⅡⅢⅣⅤ1-5一二三四五号]{1,2}副坝|副坝|第[一二三1-3]溢洪道|左岸溢洪道|右岸溢洪道)")
+_SUB_DAM_FIELDS = {"坝顶高程", "最大坝高", "坝顶长度", "溢洪道堰顶高程"}
 
 
 def _obj_base(name):
@@ -286,6 +304,15 @@ class Attributor:
         self.basis, self.pending, self.n_drop = {}, [], 0
         # 表格扫描的门槛用：全部对象绑定数值字段的别名（由 extract_mentions 按规格填）
         self.scan_fields = []
+        # 同级并列章节识别：若本对象拥有以对象名命名的独立子章节（如 “编制区域概况 / 柘林水库”），记下父路径前缀，
+        # 便于把同父路径下其他并列对象子章节（如 “编制区域概况 / 北岸水”）里未点名的数值排除出去
+        self.area_parent_prefixes = set()
+        if self.area_base:
+            for p in doc.get("paragraphs", []) or []:
+                comps = [c.strip() for c in str(p.get("section") or "").split("/") if c.strip()]
+                for idx, comp in enumerate(comps):
+                    if idx > 0 and self.area_base in comp and len(comp) <= len(self.area) + 6:
+                        self.area_parent_prefixes.add("/".join(comps[:idx]))
 
     def _same(self, a, b):
         return bool(a) and bool(b) and _same_object(a, b)
@@ -357,12 +384,34 @@ class Attributor:
                                and not [h for h in hits if sent_lo <= h[0] < pos])
             if station_near or station_subject:
                 return ("drop", "水文站", "站点集水面积", "")
+        # 区域多座水库汇总（如“已建水库249座…总库容3.76亿m³”）：不是单座主水库的取值
+        if not [h for h in hits if sent_lo <= h[0] < pos and h[2] == "area"] and _REGIONAL_AGG_RE.search(text[sent_lo:pos]):
+            return ("drop", "区域水库汇总", "区域汇总口径", "")
         before = [h for h in hits if sent_lo <= h[0] < pos]
         clause_lo = max([text.rfind(ch, 0, pos) for ch in _CLAUSE_SEP] + [sent_lo - 1]) + 1
         in_clause = [h for h in before if h[0] >= clause_lo]
+        # 非水库设施（航运枢纽/拦河坝/电排站/泵站等）：同分句、同句或同段前文点名了该设施且未点名本对象时，归入他对象排除
+        fac_hits = [m for m in _OTHER_FACILITY_RE.finditer(text, sent_lo, pos)
+                    if not (self.area_base and self.area_base in m.group(0))]
+        fac_in_clause = [m for m in fac_hits if m.start() >= clause_lo]
+        if fac_in_clause and not any(h[2] == "area" for h in in_clause):
+            return ("drop", fac_in_clause[-1].group(0), "非水库工程点名", "")
+        if not before and fac_hits:
+            return ("drop", fac_hits[-1].group(0), "非水库工程点名", "")
+        if not hits:
+            fac_para = [m for m in _OTHER_FACILITY_RE.finditer(text, 0, pos)
+                        if not (self.area_base and self.area_base in m.group(0))]
+            if fac_para:
+                return ("drop", fac_para[-1].group(0), "非水库工程点名", "")
+        # 多对象报告里，未点名水库却点名了独立河流流域/模型/断面/涝区的集水面积，不应塞进主水库
+        if not before and len(self.other_objects) >= 2 and _CATCHMENT_KW.match(text[pos:pos + 14]):
+            cm = list(_CATCHMENT_OTHER_RE.finditer(text, sent_lo, pos))
+            if cm and not any(self.area_base and self.area_base in m.group(0) for m in cm):
+                return ("drop", cm[-1].group(0), "流域/模型集水面积", "")
         cand = in_clause or before
+        _key_of = lambda h: (h[2], self.area_base if h[2] == "area" else h[3])   # noqa: E731
         if cand:
-            distinct = list(dict.fromkeys((h[2], h[3]) for h in cand))
+            distinct = list(dict.fromkeys(_key_of(h) for h in cand))
             ours = any(k == "area" for k, _ in distinct)
             if len(distinct) >= 2 and ours and (in_clause or _COORDINATION.search(text[clause_lo:pos])):
                 return ("pending", "", "", "多对象并列：同一分句里同时提到本对象和别的对象，取值属于谁说不清")
@@ -373,10 +422,10 @@ class Attributor:
                 return self._verdict(*distinct[-1], "同句点名")
             return self._verdict(*distinct[-1], "分句点名" if in_clause else "同句点名")
         # 这一句没点名：同段前面的句子只点名过一个对象时沿用（“军潭水库为年调节水库。坝址以上控制流域面积350km2”）
-        earlier = list(dict.fromkeys((h[2], h[3]) for h in hits if h[0] < sent_lo))
+        earlier = list(dict.fromkeys(_key_of(h) for h in hits if h[0] < sent_lo))
         if len(earlier) == 1:
             return self._verdict(*earlier[0], "段落点名")
-        para = list(dict.fromkeys((h[2], h[3]) for h in hits))
+        para = list(dict.fromkeys(_key_of(h) for h in hits))
         if para:
             if len(para) == 1:
                 return self._verdict(*para[0], "段落点名")
@@ -395,7 +444,14 @@ class Attributor:
 
     def by_section(self, section):
         so = self.section_object(section)
-        return self._verdict(so[2], so[3], "章节路径") if so else self.default()
+        if so:
+            return self._verdict(so[2], so[3], "章节路径")
+        if self.area_parent_prefixes and section:
+            comps = [c.strip() for c in str(section).split("/") if c.strip()]
+            for idx in range(1, len(comps)):
+                if "/".join(comps[:idx]) in self.area_parent_prefixes and self.area_base not in comps[idx]:
+                    return ("drop", comps[idx], "同级他对象章节", "")
+        return self.default()
 
     def note(self, verdict, obj, basis):
         if verdict == "keep":
@@ -610,6 +666,11 @@ def extract_mentions(doc, spec):
                 return
             m.pop("_text", None)                         # 整段原文只留给待核实条目
             m["object"], m["object_basis"] = obj, basis
+            if _key in _SUB_DAM_FIELDS:
+                sent_lo = max([text.rfind(ch, 0, mstart) for ch in _SENT_END] + [-1]) + 1
+                sub_hits = list(_SUB_DAM_RE.finditer(text, sent_lo, mstart)) or list(_SUB_DAM_RE.finditer(text, 0, mstart))
+                if sub_hits:
+                    m["sub_object"] = sub_hits[-1].group(1)
             mentions[_key].append(m)
 
         for pat in f.get("patterns", []):
@@ -833,6 +894,18 @@ def build_facts(mentions_by_key, spec):
                 conds = [x for x in dict.fromkeys(str(m.get("condition") or "") for m in cluster["mentions"]) if x]
                 if conds:
                     c["conditions"] = conds[:6]
+                subs = sorted({str(m.get("sub_object") or "") for m in cluster["mentions"] if m.get("sub_object")})
+                if subs:
+                    c["sub_objects"] = subs
+        # 同一水库的不同分建筑物（主坝 / Ⅰ副坝 / Ⅱ副坝 / Ⅲ副坝等）：各簇分建筑物两两互斥时不构成冲突
+        sub_disjoint = False
+        if len(clusters) > 1 and key in _SUB_DAM_FIELDS:
+            sub_sets = [{str(m.get("sub_object") or "") for m in c["mentions"] if m.get("sub_object")} for c in clusters]
+            if all(sub_sets) and sum(len(s) for s in sub_sets) == len(set().union(*sub_sets)):
+                sub_disjoint = True
+                fact["status"] = "sub_object_multi"
+                fact["adopted"] = False
+                fact["conf"] = 0.85
         if ms and all(m.get("approx") for m in ms):
             fact["approx_only"] = True       # 全部提及都是约数：事实卡的值只是量级，不能当精确值用
         for c in clusters:
@@ -845,14 +918,22 @@ def build_facts(mentions_by_key, spec):
                 fact["mentions"].append(mm)
         fact["mentions"].sort(key=lambda m: str(m["loc"]))
         facts.append(fact)
-        if len(clusters) > 1 and f.get("policy") != "info":
-            conflict = {"key": key, "unit": f.get("unit", ""), "policy": f.get("policy", "comment_on_conflict"),
+        if len(clusters) > 1 and f.get("policy") != "info" and not sub_disjoint:
+            target_u = f.get("unit", "")
+            def _fmt_cluster(cl):
+                raw_s = cl["raw"]
+                orig_u = next((str(m.get("unit") or "") for m in cl["mentions"] if m.get("unit")), "")
+                raw_n = _numeric_or_none(raw_s)
+                if orig_u and orig_u != target_u and raw_n is not None and abs(raw_n - float(cl["value"])) > 1e-6 * max(1.0, abs(float(cl["value"]))):
+                    return f"{raw_s}{orig_u}（折合{cl['value']:g}{target_u}）"
+                return f"{raw_s}{target_u}"
+            conflict = {"key": key, "unit": target_u, "policy": f.get("policy", "comment_on_conflict"),
                         "status": status, "has_majority": has_majority,
                         "majority_value": top["value"] if has_majority else None,
                         "majority_count": top["count"] if has_majority else None,
                         "total": total, "clusters": fact["clusters"],
                         "summary": f"{key}出现{len(clusters)}种取值：" + "；".join(
-                            f"{c['raw']}{f.get('unit', '')}（{c['count']}处：{'、'.join(c['locs'])}）" for c in clusters)}
+                            f"{_fmt_cluster(c)}（{c['count']}处：{'、'.join(c['locs'])}）" for c in clusters)}
             conflicts.append(conflict)
     return facts, conflicts
 

@@ -941,17 +941,71 @@ class FastTierTests(unittest.TestCase):
         write(rundir / "tasks/out/S8-line-L01.json", {"line_id": "L01", "outcome": "finding", "findings": [finding]})
         self.assertEqual(H.auto_fast(), 0)
         _summary, findings, kept = H.summarize()
-        self.assertEqual(findings[0]["dup_of_phase1"], ["I0001", "S4-alpha#0"])      # 一期条目 + S4 候选
+        # 只与内容重合的 S4-alpha#0 判重；同段上语义无关的占位条目 I0001 不应误吞
+        self.assertEqual(findings[0]["dup_of_phase1"], ["S4-alpha#0"])
         issues = load(rundir / "issues.json")
         self.assertFalse(any(it.get("source") == "open" for it in issues))
-        self.assertEqual([it["id"] for it in issues if it.get("open_supplements")], ["I0001"])
+        self.assertEqual([it["id"] for it in issues if it.get("open_supplements")], [])
         issues.append({"id": "I0002", "pkg": "core", "sev": "B", "evi": "E4", "loc": ["P0002", "P0003"],
                        "quote": "水库总库容366万m³", "detail": "库容与特性表口径不一致", "suggest": "核实",
                        "fix": "comment", "source": "semantic", "semantic": {"candidate_key": "S4-alpha#0"}})
         write(rundir / "issues.json", issues)
         H.writeback(kept)                                   # 候选回收之后再写回：按 candidate_key 对回，挂作补充
         self.assertEqual([it["id"] for it in load(rundir / "issues.json") if it.get("open_supplements")],
-                         ["I0001", "I0002"])
+                         ["I0002"])
+
+    def test_fast_dup_does_not_swallow_distinct_or_rejected_s4(self):
+        # 2026大纲实测回归：速审档不再纯靠 loc 交集判重——
+        # (1) 同段 C 级排版问题不能吞掉 A 级重大缺陷；
+        # (2) 语义回收完成后，未进入 issues.json 的落选/低置信 S4 候选不能抑制 S8 发现；
+        # (3) 语义与引文真正重合的同题仍正常归并并挂作 open_supplements。
+        rundir = make_run(BASE / "fast_dup_guard", tier="fast", mode="deep", writeback=True)
+        write(rundir / "issues.json", [
+            {"id": "I0001", "source": "semantic", "sev": "C", "loc": ["P0002"],
+             "quote": "水库总库容366万m³", "detail": "P0002 末句“如图所示”未标明图号，应补图号。"},
+            {"id": "I0002", "source": "semantic", "sev": "B", "loc": ["P0006"],
+             "quote": "溢洪道堰顶高程61.00m", "detail": "P0006 溢洪道堰顶高程61.00m与下游泄流表所列堰顶高程不一致。"},
+        ])
+        write(rundir / "semantic_report.json", {"schema": "dr-dr/semantic-report@2", "counts": {"accepted": 2}})
+        write(rundir / "tasks/out/S4-rejected.json", {"task_id": "S4-rejected", "candidates": [
+            {"candidate_key": "S4-rejected#0", "sev": "B", "loc": "P0003", "quote": "设计洪水位61.66m",
+             "detail": "P0003 设计洪水位61.66m与校核洪水位62.09m口径存疑", "confidence": 0.65}]})
+        H = s8_host.Host(rundir)
+        H.prepare()
+        H.launch_fast(1)
+        write(rundir / "tasks/out/S8-line-L01.json", {"line_id": "L01", "outcome": "finding", "findings": [
+            # 同段 P0002 但与“缺图号”完全无关的 A 级重大缺陷：必须独立入单
+            {"kind": "原文错误", "consequence": "高", "confidence": "强",
+             "statement": "P0002 乐平市溃口位置遗漏主城区乐北联圩，未说明不设溃口理由",
+             "loc": ["P0002"], "quotes": [{"loc": "P0002", "text": "水库总库容366万m³"}],
+             "disposition": "supply", "problem": "溃口方案遗漏2022年出现漫顶塌方险情的乐北联圩",
+             "need": "补充乐北联圩溃口方案或不设溃口理由", "where": "第6章溃口设定"},
+            # P0003 上仅有已落选/低置信的 S4 候选：语义回收后不能抑制 S8
+            {"kind": "原文错误", "consequence": "高", "confidence": "强",
+             "statement": "P0003 设计洪水位61.66m与分项面积合计少1053.9km²矛盾",
+             "loc": ["P0003"], "quotes": [{"loc": "P0003", "text": "设计洪水位61.66m"}],
+             "disposition": "verify", "problem": "P0003 设计洪水位61.66m与校核洪水位62.09m口径存疑",
+             "what": "核实特征水位来源", "where": "特征水位表", "why": "文内未给依据", "then": "统一水位"},
+            # P0006 与 I0002 真正同题：应判重并挂到 I0002
+            {"kind": "原文错误", "consequence": "中", "confidence": "强",
+             "statement": "P0006 溢洪道堰顶高程61.00m与泄流表不一致",
+             "loc": ["P0006"], "quotes": [{"loc": "P0006", "text": "溢洪道堰顶高程61.00m"}],
+             "disposition": "verify", "problem": "P0006 溢洪道堰顶高程61.00m与下游泄流表所列堰顶高程不一致",
+             "what": "核实溢洪道堰顶高程", "where": "泄流表", "why": "两处不一致", "then": "统一取值"},
+        ]})
+        self.assertEqual(H.auto_fast(), 0)
+        summary, findings, _kept = H.summarize()
+        by = {f["id"]: f for f in findings}
+        self.assertEqual(by["O0001"]["dup_of_phase1"], [])
+        self.assertEqual(by["O0002"]["dup_of_phase1"], [])
+        self.assertEqual(by["O0003"]["dup_of_phase1"], ["I0002"])
+        self.assertAlmostEqual(summary["findings"]["dup_rate_phase1"], 0.333, places=2)
+        issues = load(rundir / "issues.json")
+        open_iss = [it for it in issues if it.get("source") == "open"]
+        self.assertEqual([it["open"]["id"] for it in open_iss], ["O0001", "O0002"])
+        self.assertEqual([it["sev"] for it in open_iss], ["A", "A"])
+        i2 = next(it for it in issues if it["id"] == "I0002")
+        self.assertEqual([s["open_id"] for s in i2.get("open_supplements") or []], ["O0003"])
 
     def test_stage_prepare_does_not_launch_readers(self):
         rundir = make_run(BASE / "fast_prepare", tier="fast")

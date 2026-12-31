@@ -264,7 +264,8 @@ class Host:
                 continue
             if any(x in (it.get("loc") or []) for x in locs):
                 out.append({"id": it.get("id"), "sev": it.get("sev"), "loc": it.get("loc"),
-                            "detail": str(it.get("detail") or "")[:160]})
+                            "quote": str(it.get("quote") or "")[:160],
+                            "detail": str(it.get("detail") or "")[:240]})
         return out
 
     # ------------------------------------------------------------ prepare
@@ -565,15 +566,35 @@ class Host:
                 loc = c.get("loc")
                 text = " ".join(map(str, loc)) if isinstance(loc, (list, tuple)) else str(loc or "")
                 out.append({"id": str(c.get("candidate_key") or f"{p.stem}#{i}"), "sev": c.get("sev"),
-                            "loc": _LOC.findall(text), "detail": str(c.get("detail") or "")[:160],
+                            "loc": _LOC.findall(text), "quote": str(c.get("quote") or "")[:160],
+                            "detail": str(c.get("detail") or "")[:240],
                             "confidence": c.get("confidence")})
         self._s4c = out
         return out
 
+    def _semantic_collected(self):
+        return (self.run_dir / "semantic_report.json").exists()
+
     def s4_related(self, locs):
-        """与这些定位相交的 S4 候选。id 是 candidate_key，回收后问题单条目的 semantic.candidate_key 与它相同。"""
-        return [{"id": c["id"], "s4": True, "sev": c["sev"], "loc": c["loc"], "detail": c["detail"]}
-                for c in self.s4_candidates() if any(x in c["loc"] for x in locs)]
+        """与这些定位相交的 S4 候选。id 是 candidate_key，回收后问题单条目的 semantic.candidate_key 与它相同。
+        一旦语义回收已执行（semantic_report.json 存在），已采纳的 S4 候选都在 issues.json 里由 phase1_related
+        覆盖，落选/低置信补充候选不应再拿来抑制 S8 发现，因此直接返回空。"""
+        if self._semantic_collected():
+            return []
+        min_conf = float(self.cfg.get("semantic_min_confidence") or 0.7)
+        out = []
+        for c in self.s4_candidates():
+            conf = c.get("confidence")
+            if conf is not None:
+                try:
+                    if float(conf) < min_conf:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            if any(x in c["loc"] for x in locs):
+                out.append({"id": c["id"], "s4": True, "sev": c["sev"], "loc": c["loc"],
+                            "quote": c.get("quote") or "", "detail": c["detail"]})
+        return out
 
     def _unit_s4(self, u):
         """这一块里 S4 已报的候选：定位落在块内的段落，或挂在块内段落上的表格。"""
@@ -746,8 +767,72 @@ class Host:
         dump(self.odir / "deadline.json", dl)
         return out
 
+    @staticmethod
+    def _distinct_nums(text):
+        """抽取能标识同一数据问题的特征数值（排除段落号/表号/节号/年份）。"""
+        s = re.sub(r"[PT]\d{3,4}", " ", str(text or ""))
+        s = re.sub(r"[图表]\s*\d+(?:[.\-]\d+)+|\d+\.\d+\.\d+", " ", s)
+        out = set()
+        for m in re.finditer(r"(?<![\d.A-Za-z])(\d+\.\d+|\d{3,})(?![\d.])", s):
+            tok = m.group(1)
+            if s[m.end():m.end() + 1] in ("年", "节", "章", "条", "款"):
+                continue
+            if "." not in tok and 1900 <= int(tok) <= 2100:
+                continue
+            out.add(tok)
+        return out
+
+    @staticmethod
+    def _cn_bigrams(text):
+        s = re.sub(r"[PT]\d{3,4}|[图表]\s*\d+(?:[.\-]\d+)+", "", str(text or ""))
+        s = re.sub(r"[^\u4e00-\u9fa5]", "", s)
+        return {s[i:i + 2] for i in range(len(s) - 1)} if len(s) >= 2 else set()
+
+    def _same_phase1(self, f, r):
+        """速审档判定 S8 发现与定位重叠的一期条目是不是同一件事（2026大纲实测：仅靠 loc 交集会导致
+        同一段落/大表上的 C 级小问题直接吞掉 A 级重大设计缺陷）。"""
+        disp = f.get("disposition") if isinstance(f.get("disposition"), dict) else (
+            f.get("_disp") if isinstance(f.get("_disp"), dict) else {})
+        ftext = norm(str(disp.get("problem") or "") + " " + str(f.get("statement") or ""))
+        itext = norm(str(r.get("detail") or ""))
+        if not ftext or not itext:
+            return False
+        fquotes = [norm(q.get("text")) for q in (f.get("quotes") or []) if isinstance(q, dict) and q.get("text")]
+        iquote = norm(r.get("quote"))
+        quote_match = False
+        if iquote and len(iquote) >= 8 and not re.fullmatch(r"[图表]\d+(?:[.\-]\d+)+.{0,6}", iquote):
+            for fq in fquotes:
+                if len(fq) < 8:
+                    continue
+                shorter, longer = (fq, iquote) if len(fq) <= len(iquote) else (iquote, fq)
+                if ((shorter in longer and len(shorter) / max(1, len(longer)) >= 0.5)
+                        or difflib.SequenceMatcher(None, fq, iquote).ratio() >= 0.72):
+                    quote_match = True
+                    break
+        bg_f, bg_i = self._cn_bigrams(ftext), self._cn_bigrams(itext)
+        bg_common = bg_f & bg_i
+        bg_overlap = len(bg_common) / max(1, min(len(bg_f), len(bg_i)))
+        seq_sim = difflib.SequenceMatcher(None, ftext[:240], itext[:240]).ratio()
+        num_common = self._distinct_nums(ftext) & self._distinct_nums(itext)
+        same = (
+            seq_sim >= 0.45
+            or bg_overlap >= 0.40
+            or (quote_match and bg_overlap >= 0.28)
+            or (len(num_common) >= 2 and bg_overlap >= 0.20)
+            or (len(num_common) == 1 and bg_overlap >= 0.28)
+            or (len(bg_common) >= 5 and bg_overlap >= 0.28 and seq_sim >= 0.22)
+        )
+        if not same:
+            return False
+        # 严重度保护：S8 严重度明显高于一期条目（如 A 级对 C 级）时，要求高置信语义重合才允许归并
+        f_sev = SEV_RANK.get(f.get("sev"), 9)
+        r_sev = SEV_RANK.get(r.get("sev"), 9)
+        if f_sev + 2 <= r_sev and not (seq_sim >= 0.55 or bg_overlap >= 0.55):
+            return False
+        return True
+
     def finalize_fast(self, wave):
-        """速审档没有复核：发现原样保留，标“未经独立复核”；与一期的重复按定位相交判（口径同完整档的兜底）。"""
+        """速审档没有复核：发现原样保留，标“未经独立复核”；与一期的重复须同时满足定位重叠与内容重合。"""
         fw_path = self.odir / f"findings_wave{wave}.json"
         fw = load(fw_path, {}) or {}
         findings = fw.get("findings") or []
@@ -761,8 +846,9 @@ class Host:
                 f["wording_softened"] = True
                 text = "请核实：" + text
             f["final_statement"] = text
-            f["dup_of_phase1"] = [r["id"] for r in f.get("related_phase1") or []]
-            f["dup_source"] = "定位重叠（速审档没有复核，按脚本判定）"
+            matched = [r["id"] for r in (f.get("related_phase1") or []) if self._same_phase1(f, r)]
+            f["dup_of_phase1"] = matched
+            f["dup_source"] = "定位+内容重合（速审档没有复核，按脚本判定）" if matched else ""
         if findings:
             fw["generated_at"] = now()
             dump(fw_path, fw)
@@ -1813,14 +1899,21 @@ class Host:
             """批注文字用定论：前半是已确定的事实，后半是要作者做的事；没定论的退回调查员的原陈述。"""
             fact, todo = disposition_text(f.get("disposition"))
             return fact or f["final_statement"], todo or f["suggest"] or "请核实后统一或补充依据。"
+        collected = self._semantic_collected()
         for f in kept:
             if f.get("dup_of_phase1"):
                 fact, todo = _text(f)
+                targets = []
                 for iid in f["dup_of_phase1"]:       # 与一期重复：挂到对应条目作补充，不新开条目
                     tgt = by_id.get(iid) or by_cand.get(str(iid))
                     if tgt is not None:
+                        targets.append(tgt)
+                if targets:
+                    for tgt in targets:
                         tgt.setdefault("open_supplements", []).append({"open_id": f["id"], "statement": f"{fact} {todo}"})
-                continue
+                    continue
+                if not collected:
+                    continue                         # 尚未回收语义候选：pending S4 候选待回收后再对回
             max_id += 1
             n += 1
             fact, todo = _text(f)

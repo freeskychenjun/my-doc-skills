@@ -299,5 +299,114 @@ class IncrementalRerunTests(unittest.TestCase):
         self.assertFalse((cfg3.get("last_run") or {}).get("reused_steps"))
 
 
+class P1PipelineEfficiencyTests(unittest.TestCase):
+    """P1 算力与耗时优化单测：超大文档按正文并组 / S5 入口旁路低置信与窄化仲裁 / S6 跳过文内互证条目。"""
+
+    def test_large_doc_switches_to_prose_grouping(self):
+        # 模拟 2026 大纲量级：80 块、总正文 ~480KB、每块 ~30 段
+        body_para = {"pid": "P0001", "text": "某流域防洪排涝工程特征参数说明。" * 8}
+        blocks = [
+            {"chapter_id": f"CH{i + 1:02d}", "json_bytes": 9000, "paragraph_count": 30,
+             "heading_path": [f"第{(i // 10) + 1}章", f"节{i + 1}"],
+             "paragraphs": [body_para] * 16, "tables": []}
+            for i in range(80)
+        ]
+        groups = bt.group_blocks(blocks, slots=4)
+        # 切换到正文并组后应压在 16–24 组（而非按 18KB JSON 切成 40 组）
+        self.assertLessEqual(len(groups), 24)
+        self.assertGreaterEqual(len(groups), 12)
+        self.assertEqual([b["chapter_id"] for g in groups for b in g], [b["chapter_id"] for b in blocks])
+
+    def test_s5_low_conf_bypass_narrow_arb_and_s6_internal_routing(self):
+        import build_s5_packets as b5
+        import build_s5_arbitration as b5a
+        import build_s6_packets as b6
+        import semantic_collect as sc
+
+        run = _make_base_run(BASE / "p1_routing", n_paras=12, mode="fast")
+        # 构造 5 类候选：
+        # #0 低置信（0.60）：入口跳过 S5/S6，直接进 supplements
+        # #1 B级文内双端矛盾 + S5 keep/downgrade：保守降级免仲裁，且跳过 S6 并升为 E3
+        # #2 B级引用外部规范 SL 252-2017 + S5 keep/keep：必须进 S6
+        # #3 A级 + S5 keep/downgrade：A 级仍需仲裁
+        # #4 B级 + S5 keep/drop：涉及 drop 仍需仲裁
+        cands = [
+            {"pkg": "core", "req": "gram_003", "req_name": "通顺性", "sev": "C", "evi": "E4",
+             "loc": "P0002", "quote": "第2段测试正文", "detail": "P0002 措辞可更简练", "suggest": "精简", "fix": "comment", "confidence": 0.60},
+            {"pkg": "hydro", "req": "cons_002", "req_name": "正文数据一致性", "sev": "B", "evi": "E4",
+             "loc": ["P0003", "P0004"], "quote": "第3段测试正文", "detail": "P0003 与 P0004 同一特征参数数值不一致",
+             "suggest": "核对两段数值并统一", "fix": "comment", "confidence": 0.90},
+            {"pkg": "hydro", "req": "ds_001", "req_name": "设计标准引用", "sev": "B", "evi": "E4",
+             "loc": "P0005", "quote": "第5段测试正文", "detail": "P0005 引用的 SL 252-2017 条文与现行要求不符",
+             "suggest": "按 SL 252-2017 核对", "fix": "comment", "confidence": 0.90},
+            {"pkg": "hydro", "req": "cons_002", "req_name": "正文数据一致性", "sev": "A", "evi": "E4",
+             "loc": ["P0006", "P0007"], "quote": "第6段测试正文", "detail": "P0006 与 P0007 洪峰流量矛盾",
+             "suggest": "核对洪峰", "fix": "comment", "confidence": 0.95},
+            {"pkg": "core", "req": "cons_001", "req_name": "前后说法一致性", "sev": "B", "evi": "E4",
+             "loc": ["P0008", "P0009"], "quote": "第8段测试正文", "detail": "P0008 与 P0009 说法相反",
+             "suggest": "统一说法", "fix": "comment", "confidence": 0.85},
+        ]
+        _write(run / "tasks/out/S4-demo.json", {"task_id": "S4-demo", "candidates": cands})
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            s5_idx = b5.build(run, batch_size=32, min_confidence=0.7)
+        self.assertEqual(s5_idx["skipped_low_confidence"], ["S4-demo#0"])
+        self.assertEqual(s5_idx["batches"][0]["keys"], ["S4-demo#1", "S4-demo#2", "S4-demo#3", "S4-demo#4"])
+
+        _write(run / "tasks/out/S5-pass1-b01.json", {"task_id": "S5-pass1-b01", "passes": {"pass1": [
+            {"candidate_key": "S4-demo#1", "decision": "keep", "reason": "属实"},
+            {"candidate_key": "S4-demo#2", "decision": "keep", "reason": "属实"},
+            {"candidate_key": "S4-demo#3", "decision": "keep", "reason": "重大矛盾"},
+            {"candidate_key": "S4-demo#4", "decision": "keep", "reason": "属实"},
+        ]}})
+        _write(run / "tasks/out/S5-pass2-b01.json", {"task_id": "S5-pass2-b01", "passes": {"pass2": [
+            {"candidate_key": "S4-demo#1", "decision": "downgrade", "reason": "属实偏轻", "new_sev": "C",
+             "restated_detail": "P0003 与 P0004 参数口径有细微差异"},
+            {"candidate_key": "S4-demo#2", "decision": "keep", "reason": "属实"},
+            {"candidate_key": "S4-demo#3", "decision": "downgrade", "reason": "偏重", "new_sev": "B"},
+            {"candidate_key": "S4-demo#4", "decision": "drop", "reason": "不成立"},
+        ]}})
+
+        # 仲裁列表应只包含 #3（A 级）与 #4（涉及 drop）；#1（B 级 keep/downgrade）免仲裁！
+        confs = b5a.conflicts(run)
+        self.assertEqual([c["candidate_key"] for c in confs], ["S4-demo#3", "S4-demo#4"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            arb_rec = b5a.build(run)
+        self.assertEqual(arb_rec["auto_downgrade"], ["S4-demo#1"])
+
+        # 写回仲裁结果：#3 keep，#4 drop
+        _write(run / "tasks/out/S5-arb-b01.json", {"task_id": "S5-arb-b01", "arbitration": [
+            {"candidate_key": "S4-demo#3", "decision": "keep", "reason": "确属 A 级矛盾"},
+            {"candidate_key": "S4-demo#4", "decision": "drop", "reason": "经核实不成立"},
+        ]})
+
+        # S6 打包：#1 文内双端互证跳过 S6；#2（外部标准）和 #3（A 级）进入 S6
+        with contextlib.redirect_stdout(io.StringIO()):
+            s6_idx = b6.build(run, batch_size=24, min_confidence=0.7, skip_internal=True)
+        self.assertEqual(s6_idx["skipped_internal_verified"], ["S4-demo#1"])
+        self.assertEqual(s6_idx["batches"][0]["keys"], ["S4-demo#2", "S4-demo#3"])
+
+        _write(run / "tasks/out/S6-verify-b01.json", {"task_id": "S6-verify-b01", "verified": [
+            {"candidate_key": "S4-demo#2", "ok": True, "evi": "E2", "source": "SL 252-2017", "note": "核对通过"},
+            {"candidate_key": "S4-demo#3", "ok": True, "evi": "E3", "source": "P0006/P0007", "note": "核对通过"},
+        ]})
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            rep = sc.collect(run, min_confidence=0.7)
+        self.assertEqual(rep["counts"]["accepted"], 3)
+        self.assertEqual(rep["counts"]["supplements"], 1)
+        by_ck = {i["semantic"]["candidate_key"]: i for i in _read(run / "issues.json") if i.get("source") == "semantic"}
+        # #1 经保守降级为 C、采用降级陈述、跳过 S6 但证据升级为 E3
+        self.assertEqual(by_ck["S4-demo#1"]["sev"], "C")
+        self.assertEqual(by_ck["S4-demo#1"]["detail"], "P0003 与 P0004 参数口径有细微差异")
+        self.assertEqual(by_ck["S4-demo#1"]["semantic"]["s5"]["source"], "two_pass_conservative")
+        self.assertEqual(by_ck["S4-demo#1"]["semantic"]["s6"]["state"], "skipped_internal")
+        self.assertEqual(by_ck["S4-demo#1"]["evi"], "E3")
+        # #0 直接进 supplements
+        sups = _read(run / "supplements.json")
+        self.assertEqual(sups[0]["candidate_key"], "S4-demo#0")
+        self.assertEqual(sups[0]["s5"]["decision"], "skipped_low_conf")
+
+
 if __name__ == "__main__":
     unittest.main()

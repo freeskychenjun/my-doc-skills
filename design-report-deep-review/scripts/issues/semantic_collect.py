@@ -522,6 +522,16 @@ def collect_reviews(out_dir, cands):
                     dk = next((x[5] for x in reversed(votes[gi]) if len(x) > 5 and x[5]), "")
                     rec.update(decision=v[1], reason=v[2], source=v[0], state="reviewed", new_sev=ns, restated_detail=rd,
                                duplicate_of=dk)
+                elif decs == {"keep", "downgrade"} and str((cands[gi].get("candidate") or {}).get("sev") or "").upper() != "A":
+                    # 两遍均认定问题成立（仅 keep vs downgrade）且非 A 级：保守取 downgrade，不再启动仲裁
+                    dvs = [x for x in votes[gi] if x[1] == "downgrade"]
+                    v = dvs[-1] if dvs else votes[gi][-1]
+                    sevs = [x[3] for x in dvs if x[3]] or [x[3] for x in votes[gi] if x[3]]
+                    ns = max(sevs, key=lambda s: SEV_ORDER.index(s)) if sevs else ""
+                    rd = next((x[4] for x in reversed(dvs) if x[4]), "") or next((x[4] for x in reversed(votes[gi]) if x[4]), "")
+                    dk = next((x[5] for x in reversed(votes[gi]) if len(x) > 5 and x[5]), "")
+                    rec.update(decision="downgrade", reason=v[2], source="two_pass_conservative", state="reviewed",
+                               new_sev=ns, restated_detail=rd, duplicate_of=dk)
                 else:
                     rec.update(state="pass_conflict", reason="S5 两遍结论不一致且无仲裁")
             else:
@@ -660,6 +670,10 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
 
     reviews, s6, finfo = collect_reviews(out_dir, cands)
     cand_keys = {cd["candidate_key"] for cd in cands}   # duplicate_of 必须指向本次回收里真实存在的候选
+    s5_idx = load(run / "tasks" / "s5_packets" / "index.json", {}) or {}
+    s5_skipped_low = {str(k) for k in (s5_idx.get("skipped_low_confidence") or [])}
+    s6_idx = load(run / "tasks" / "s6_packets" / "index.json", {}) or {}
+    s6_skipped_internal = {str(k) for k in (s6_idx.get("skipped_internal_verified") or [])}
     # S6 是否真做了事：瓦埠湖实测 148 条全判 ok、零出处——既没拦下任何条目，也没让一条升级证据等级
     s6_sum = {"verified": sum(1 for v in s6.values() if v.get("state") != "not_run"),
               "ok": sum(1 for v in s6.values() if v.get("state") == "ok"),
@@ -727,6 +741,22 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
 
         rv = reviews.get(gi, {})
         rec = rv.get("decision")
+        if low_conf and rv.get("state") == "unreviewed" and ck in s5_skipped_low:
+            # 置信度低于阈值且已在 S5 入口旁路跳过：直接进低置信补充建议，不进问题单、不写批注
+            status = "supplement"
+            supplements.append({
+                "id": f"SP{len(supplements) + 1:04d}", "candidate_key": ck, "task_id": cd["task_id"],
+                "file": cd["file"], "index": cd["index"], "status": status,
+                "confidence": conf, "min_confidence": float(min_confidence),
+                "sev": str(c.get("sev") or "C"), "evi": "E4", "loc": locs, "quote": quote,
+                "detail": str(c.get("detail") or ""), "suggest": str(c.get("suggest") or ""),
+                "s5": {"decision": "skipped_low_conf", "reason": "置信度低于阈值，未进 S5/S6，直接列为低置信补充建议", "new_sev": ""},
+                "s6": {"state": "not_run", "ok": None, "source": ""},
+                "reason": f"置信度 {conf:.2f} < 阈值 {min_confidence:.2f}；未进 S5/S6，直接列为补充建议",
+            })
+            pool.append(supplements[-1])
+            by_status[status] += 1
+            continue
         if rv.get("state") != "reviewed":
             status = "pass_conflict" if rv.get("state") == "pass_conflict" else (
                 "review_conflict" if rv.get("state") == "review_conflict" else "pending_s5")
@@ -756,6 +786,14 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
             by_status[status] += 1
             continue
         s6r = s6.get(gi, {"state": "not_run", "ok": None})
+        if s6r.get("state") == "not_run" and ck in s6_skipped_internal:
+            s6r = {
+                "state": "skipped_internal", "ok": True,
+                "note": "文内双端原文或局部体例已在 S5 两遍核实，跳过 S6 重复查证",
+                "evi": "E3", "sourced": True,
+                "source": "文内原文互证（S5 两遍已核对）",
+                "restated_detail": "", "restated_suggest": "", "manual_override": False,
+            }
         if s6r.get("state") == "failed":
             status = "rejected_by_s6"
             suggestions.append({"id": f"S{len(suggestions) + 1:04d}", "candidate_key": ck, "task_id": cd["task_id"],
@@ -783,9 +821,9 @@ def collect(run, min_confidence=DEFAULT_MIN_CONFIDENCE, dedupe_sim=DEFAULT_DEDUP
         suggest = str(c.get("suggest") or "")
         if s6r.get("state") == "ok" and str(s6r.get("restated_suggest") or "").strip():
             suggest = str(s6r["restated_suggest"]).strip()
-        # 证据等级不采信候选自报：一律 E4；只有 S6 通过且给出处时才升级
+        # 证据等级不采信候选自报：一律 E4；只有 S6 通过（或文内互证经 S5 两遍核实跳过 S6）且给出处时才升级
         evi = "E4"
-        if s6r.get("state") == "ok" and s6r.get("sourced") and s6r.get("evi"):
+        if s6r.get("state") in ("ok", "skipped_internal") and s6r.get("sourced") and s6r.get("evi"):
             evi = s6r["evi"]
         if low_conf:
             # 去重、S5、S6 都过了，只差置信度：进 supplements.json 并在报告里单独成节。

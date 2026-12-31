@@ -7,7 +7,7 @@ description: 对中文水利工程设计报告（.docx）做深度校审、跨�
 
 自包含的深度校审 skill：统一抽取 → 确定性检查 → 事实卡与计算复核 → 语义提案回收 → Word 修订与批注 → HTML/Markdown 校审报告 → 质量门禁，以及 S4/S5/S6 任务书与 S8 开放审查。只读本目录 `scripts/`、`packages/`、`references/`、`templates/` 和命令行传入的源文档（旧金标准仅用于回归）；不 import、不读取、不修改两个旧 skill。所有运行产物放 `_run/<slug>/`，源 docx 只读。
 
-- 口径、产物清单、参数详解、调度与失败恢复、S8 定论、基线维护：见 [README.md](README.md)（§2 参数、§3 产物、§4 语义流程、§12–§18 开放审查、§19.2 派单板、§27–§30 2026-12-24 优化）。
+- 口径、产物清单、参数详解、调度与失败恢复、S8 定论、基线维护：见 [README.md](README.md)（§2 参数、§3 产物、§4 语义流程、§12–§18 开放审查、§19.2 派单板、§27–§33 历轮优化）。
 - 可复跑证据与各轮实测：见 [tests/SELF_TEST.md](tests/SELF_TEST.md)。
 
 ## 适用与边界
@@ -72,15 +72,15 @@ python -X utf8 scripts/run.py "<报告.docx>" --out _run/<slug> --yes `
 
 1. **认领与派出**：`python -X utf8 scripts/squad.py --run <out> --lean --json next`（加 `--with-s7` 可在收口后自动衔接 S7 分片）→ 把返回的 `assignments[].prompt` **一条消息同时派出**（每个任务读自己的 `prompt_file` 任务书）→ 立刻用运行时 run id 绑定并启动后台看门狗：`squad.py --run <out> --json watch --timeout 1800 --bind <task_id>=<runtime_run_id>`（若漏绑其他在跑任务会输出 `unbound_running` 告警）。收到完成通知可用 `next --complete <task_id>` 一次完成收卷与补槽，或下一次 `next` 自动收完成标记并补槽。**不要**自己从清单里扣“在跑的”，**不要**写固定次数 `sleep` 轮询，**不要**等整批交完。
 2. **worker 纪律**（写进派出消息或由任务书给出）：只读任务书、只写自己的输出文件；长任务开工用 `scripts/issues/out_writer.py` 建骨架，每完成 5–8 条调用 `out_writer.py append` 增量追加（自动刷新进度心跳，无需整文件重写），查证多条时合并为 `doctools.py batch`；全部写完跑任务书末尾的校验命令（`scripts/issues/validate_out.py … --mark-done`），通过（最后一行 `OK`）时自动写入 `tasks/squad/done/<task_id>.json`。worker 不必、也不该读 `scripts/`、README、SKILL.md。同时在跑不超过槽位上限（默认 4）。
-3. **流水线**：S4 交一组就把它产出的候选打进 S5 证据包 → S5 两遍独立复核（两个文件、两个独立上下文才算两票）→ 仲裁 → S6 查证 → S4/S5/仲裁/S6 交齐后自动回收。低置信（低于 `--semantic-min-confidence`，默认 0.70）不进 S6，只写 `supplements.json`。卡住或失败时：先向运行时确认 worker 存活（活着就 steer 要求立刻落盘已有结论；确认已退出才 `reconcile --failed-run <id>` / `retry --force`）；能拿到完整存活 run-id 快照时用 `runtime-sync --active-file <snapshot.json>` 对账。这些机制与 `--lean`、`status` 的用法见 README §19.2。
+3. **流水线**：S4 交一组就把它产出的候选打进 S5 证据包（超大文档 >200KB 正文自动按正文字节并组）→ S5 两遍独立复核（两个文件、两个独立上下文才算两票；低于 `--semantic-min-confidence` 默认 0.70 的候选在 S5 入口直接旁路进 `supplements.json`，不进 S5/S6）→ 仲裁（仅涉 `drop` 或 A 级分歧启动仲裁；非 A 级的 `keep/downgrade` 分歧由规则保守取 `downgrade`）→ S6 查证（A 级、外部标准/法规/计算复核、缺失类及无互证条目走 S6；非 A 级文内双端互证条目跳过 S6 并按 S5 两遍核实升为 `E3`）→ S4/S5/仲裁/S6 交齐后自动回收。卡住或失败时：先向运行时确认 worker 存活（活着就 steer 要求立刻落盘已有结论；确认已退出才 `reconcile --failed-run <id>` / `retry --force`）；能拿到完整存活 run-id 快照时用 `runtime-sync --active-file <snapshot.json>` 对账。这些机制与 `--lean`、`status` 的用法见 README §19.2、§33。
 4. **S7 批注提要（写回前必做）**：问题单定稿后跑 `python -X utf8 scripts/writeback/comment_briefs.py --run <out> --prepare`（自动按条数拆成 1–4 个分片任务书 `tasks/S7-brief-pNN.md`），可直接走派单板 `squad.py --run <out> --scope s7 --lean --json next` 并行派发并自动合并 `--collect` 落 `writeback/comment_briefs.json`（也可按 `tasks/S7-comment-brief.md` 写汇总 `tasks/out/S7-comment-brief.json` 后 `--collect`）。每条 `[{"id":"I0001","title":"…","detail":"…","advice":"…"}]`，`title` 要点 ≤22 字、`detail` **必填**（问题是什么 + 依据是什么，1～3 句，≤150 字）、`advice` 建议 ≤50 字；不写段落号/问题编号/证据等级/检查包。没有提要时确定性压缩兜底会把话截成半句（读者会当成问题没进 Word）；`run.py` 与 `attach_comments` 会打印 `[警告] S7 批注提要未生效`，交付前确认 `writeback/attach_report.json` 的 `briefs_fallback == 0`。`issues.json` 重跑后 id 变了要重新 prepare/collect。
-5. **收尾**：`python -X utf8 scripts/run.py "<docx>" --out <out> --yes --semantic-collect`（**必须带 `--semantic-collect`**，否则 `build_issues` 会把语义问题冲掉；续跑沿用首轮配置并自动增量复用未变的抽取/确定性/事实/计算/润色/任务书产物，加 `--force-rerun` 可强制全量重算）。重跑会重建 `issues.json`、报告与 Word。
+5. **收尾**：`python -X utf8 scripts/run.py "<docx>" --out <out> --yes --semantic-collect`（**必须带 `--semantic-collect`**，否则 `build_issues` 会把语义问题冲掉；续跑沿用首轮配置并自动增量复用未变的抽取/确定性/事实/计算/润色/任务书产物，加 `--force-rerun` 可强制全量重算；大报告 Word 批注过多时可加 `--writeback-min-sev B` 仅将 A/B 级写入 Word，C 级保留在 HTML/MD 报告）。重跑会重建 `issues.json`、报告与 Word。
 
 ## 开放审查层（S8）
 
 默认开（`--open no` 关闭）：`--open-tier fast` 速审约 1 小时、`full` 完整约 8 小时、`deep` 深度约 12 小时；过了复核和定论的发现默认入单 `source=open`、`evi=E4`、只写 Word 批注（`--open-writeback no` 只进报告）。S8 任务由同一派单板认领（`--scope s8` 可只跑开放层），任务书由 `s8_host` 生成，读者/定论者同样只读任务书、只写输出并写 done 标记。
 
-- **速审档**（默认）：全文按文档顺序分 4 块、4 个读者各读一块，直接在发现里写处置（直接改／需补充／需核实）；收卷时脚本用与定论者同一套守卫核对、合并、出报告。读者交齐后重跑 `run.py`（同参数）或 `s8_host.py --run <out> --stage auto` 收卷；时间预算内自动续派排队的块。**抽查不能省**：`s8_host.py --run <out> --stage spotcheck`，把“直接改”和 A 级条目回原文逐条看，站不住的用 `--stage audit --line O00xx --note '{…}'` 改判。详见 README §17。
+- **速审档**（默认）：全文按文档顺序分 4 块、4 个读者各读一块，直接在发现里写处置（直接改／需补充／需核实）；收卷时脚本用与定论者同一套守卫核对、合并、出报告，与一期的判重须同时满足定位与内容重合（带严重度保护，不让同段 C 级问题或已落选/低置信 S4 候选吞掉独立发现）。读者交齐后重跑 `run.py`（同参数）或 `s8_host.py --run <out> --stage auto` 收卷；时间预算内自动续派排队的块。**抽查不能省**：`s8_host.py --run <out> --stage spotcheck`，把“直接改”和 A 级条目回原文逐条看，站不住的用 `--stage audit --line O00xx --note '{…}'` 改判。详见 README §17、§33。
 - **完整档/深度档**：规划 → 调查线 → 独立复核 → 定论（逐条落 直接改／需补充／需核实／不成立，脚本核对改法唯一、新数值有同值）→ 归并；深度档另有第二波与第二复核者。定论守卫、抽查改判与已知局限见 README §15；调度见 §18；速审档的四个入口在 `--stage status/spotcheck/audit`。
 - **规则口径**：约束过程、放开内容。引文必须逐字可核对；缺失类发现要有检索轨迹；模型常识只能用来提问；**数字只给结论和改法，不自动改**（自动改数字只走一期三检验）；与一期重复的挂到对应条目作补充，不新开条目。
 
@@ -99,7 +99,7 @@ python -X utf8 scripts/run.py "<报告.docx>" --out _run/<slug> --yes `
 - **先有原文定位再谈问题**：每条 issue 的 quote 必须能在 body/table/文本框保护清单中找到；报告/Word/门禁同源，只改 issues 输入后重跑，不手改 HTML/docx 正文。旧 236 条只增不丢。
 - **数字不可擅改**：默认只批注；三检验（错数可唯一判定、复算值在合理性区间、修订后无新矛盾）全过才允许单点 revise。不得把“多数派”当设计依据，不得为过门放宽 guard、改基线或把 fact/calc 证据改小。
 - **模型只是候选**：S4 输出不得直接当问题；需逐字回扫、去重、S5 两遍或仲裁、S6 查证；`--semantic-collect` 才合并，semantic 一律 comment。
-- **事实归属（水库包，2026-12-24）**：水库包 16 张卡先逐个取值判对象（分句 → 同句 → 同段 → 章节补充；表格按表头列或行名），判断不了的转待核实（`facts/fact_attribution.json`），不进冲突判定与数字修订也不静默丢弃；`--area` 没命中且多对象分不出主次时全部转待核实、不池进同一张卡。多水库报告仍应给主对象名。
+- **事实归属（水库包，2026-12-24；多对象/分坝体加固，2026-12-31）**：水库包 16 张卡先逐个取值判对象（分句 → 同句 → 同段 → 章节补充；表格按表头列或行名），自动排除非水库设施、区域汇总与同级他对象子章节，分坝体（主坝/副坝）互斥取值记 `sub_object_multi` 不报假冲突；判断不了的转待核实（`facts/fact_attribution.json`），不进冲突判定与数字修订也不静默丢弃；`--area` 没命中且多对象分不出主次时全部转待核实、不池进同一张卡。多水库报告仍应给主对象名。
 - **旧 42 条回归**：安徽验收必须带 `--golden tests/golden/anhui --legacy-findings tests/golden/anhui/findings_golden.json`。这是旧金标准重放+回归门禁，不是新脚本重做了 42 条语义审查；新报告未给旧 findings 时不得宣称旧 42 条通过。
 - **快照基线**：`tests/golden/anhui/deep_snapshot.json` 是防回退快照；`--write-deep-baseline` 只在有意改字段/公式且评审 diff 后显式用，不要为过门改基线（历次决定见 README §11.6、§27）。
 - **开放层**：过了复核和定论的发现默认入单并写回；“未推翻”不等于成立，推翻必须带定位与反证；定论者必须逐条落到直接改／需补充／需核实，不整批推给读者。

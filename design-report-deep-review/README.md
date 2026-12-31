@@ -67,6 +67,8 @@ python -X utf8 scripts/run.py "D:\path\to\报告.docx" --out _run/<slug> --mode 
 | `--open-tier {auto,fast,full,standard,deep}` | auto | 开放审查档位：`auto` 交互时选档（1 速审 / 2 完整 / 3 深度，回车速审），非交互或 `--yes` 未指定时回退 `fast`；`fast` 速审档（约 1 小时）、`full`/`standard` 完整档（约 8 小时）、`deep` 深度档（约 12 小时） |
 | `--semantic-min-confidence <x>` | 0.70（不给时沿用已确认值） | 语义回收置信度阈值；低于它的候选只进 `supplements.json` |
 | `--adopt-source` | false | 只用于升级前建的旧运行目录（配置里没有源稿摘要）：先向用户核实当前文件就是原稿，再用它登记后续跑；`run_config.pre-v2.json` 留底旧配置 |
+| `--writeback-min-sev {A,B,C,D}` | D（全部） | 写回 Word 批注的最低严重度（只对本次生效）；大报告批注过多时可设 `B`，Word 仅挂 A/B 级批注，C 级保留在 HTML/MD 报告；终检与门禁期望批注数自动对齐 |
+| `--force-rerun` | false | 续跑时强制重跑全部上游步骤（抽取/确定性检查/事实卡/计算/润色/任务书），不复用已有产物 |
 | `--no-writeback` | false | 调试：不生成 Word（只对本次生效，不沿用） |
 | `--skip-gate` | false | 调试：不执行门禁（只对本次生效，不沿用） |
 
@@ -985,3 +987,43 @@ python -X utf8 tests/shanxu_product_regression.py               # 山许：只�
 ### 验证
 
 - 新增 `tests/test_phase1_speed.py`（8 项）与 `tests/test_phase2_speed.py`（7 项），全量默认单测 **262 项 OK**（48.65s，含隔离守卫 `test_suite_isolation`）；山许产物级回归 `tests/shanxu_product_regression.py` **PASS**（未登记差异 0 处）。端到端真实报告墙钟降幅与召回对照待下一份真实报告实测补充。
+
+## 33. 2026 大纲实测驱动的三轮质量与效率优化（P0/P1/P2，2026-12-31）
+
+在真实超大综合技术大纲（`235 MB`、2584 段、113 张表，涵盖 5 县市 + 13 条中小河流 + 1 座大型水库）全链路实测复盘后，分 P0/P1/P2 落地以下修复与优化：
+
+### P0：S8 速审防误吞 + 3 项确定性缺陷修复
+
+- **S8 速审档判重改“定位 + 内容重合”与防黑洞兜底**（`scripts/open/s8_host.py`）：
+  - `finalize_fast()` 新增 `_same_phase1()`，不再仅凭 `loc` 交集把同段/同表的不同问题全部判重，综合中文 bigram、文本相似度、引文重合、特征数值重合，并增加严重度保护（S8 严重度高两级如 A 对 C 时须高置信重合才允许归并）；
+  - `s4_related()` 在 `semantic_report.json` 存在（已完成语义回收）后返回空、回收前跳过低置信候选，防止落选/低置信 S4 候选抑制 S8；`writeback()` 若在回收后 `dup_of_phase1` 未命中任何正式条目，照常入单不静默吞掉。
+  - 2026 大纲实测副本对比：S8 重复率由 `0.842` 校准为 `0.281`，独立入单由 **9 条（A=0）** 恢复为 **41 条（A=4, B=17, C=20）**，原本被 C 级小问题或落选候选吞掉的 4 条独立 A 级重大缺陷全部入单，真重复条目仍正常归并。
+- **确定性层 3 项实锤修复**：
+  - `scripts/extract/lib_docx.py`：`CAPTION_RE` / `CAPTION_DEF_RE` 编号段由 `{1,3}` 放宽为 `{1,5}`，修复四级节号题注（如 `表 6.2.1.1-1`）截断导致的 `gram_007` 假重复（2026 大纲 7 组题注问题降至 2 组真实间断，5 组假重复清零）；
+  - `scripts/evidence/deterministic_checks.py`：`_scan_pow10()` 兼容 Unicode 上标（`×10⁸`/`×10⁴`）与脱字符（`×10^8`），修复上标归一后 `std_001` 漏检 46 处 `10ⁿ` 与文字单位混用的回归；
+  - `scripts/evidence/deterministic_checks.py`：`_to_3sig()` 去掉对负小数位的 `max(d, 0)` 截断，修复 ≥1000 流量整数修约建议输出原值（`11270 → 11300`、`15880 → 15900`）。
+
+### P1：S4/S5/S6 算力与任务数减半（质量零损失）
+
+- **S5 入口旁路低置信 + 窄化仲裁**（`scripts/issues/build_s5_packets.py`、`build_s5_arbitration.py`、`semantic_collect.py`、`scripts/squad.py`）：
+  - 低于 `--semantic-min-confidence`（默认 `0.70`）的候选在 S5 入口直接旁路（记入 `s5_packets/index.json` 的 `skipped_low_confidence`），回收时直接进 `supplements.json`（`s5.decision="skipped_low_conf"`），不再白跑两遍复核与仲裁；
+  - 新增 `needs_arbitration(decs, sev)`：仅涉及 `drop`（真假分歧）或 A 级重大问题的分歧才启动仲裁；非 A 级的 `keep/downgrade` 分歧由规则保守取 `downgrade`（`source="two_pass_conservative"`），审计记入 `arbitration.json` 的 `auto_downgrade`。
+- **S6 精准路由**（`scripts/issues/build_s6_packets.py`、`semantic_collect.py`、`scripts/report/completion.py`）：
+  - 新增 `needs_s6()`：A 级、外部标准/法规/计算复核、全文缺失类、引文超出 S5 窗口、单点无互证条目走 S6；其余非 A 级且文内双端原文已在 S5 两遍核实的纯内部条目跳过 S6（记 `skipped_internal_verified`），回收时标记 `s6.state="skipped_internal"` 并升为 `E3`。
+- **超大文档 S4 按正文文本字节并组**（`scripts/issues/build_taskbooks.py`）：
+  - 渲染正文超过 `200 KB` 且使用默认阈值时，自动改按正文字节并组（目标 `24 KB`、上限 `42 KB` / `180` 段）；中小文档（≤200 KB 正文）保持原 `18 KB JSON` 口径不变。
+- **2026 大纲端到端模拟对比**：S4（62 → **20 组**）、S5 两遍（32 → **28 任务**，159 条低置信跳过）、S5 仲裁（11 → **1 任务**，45 条非 A 级保守降级）、S6（18 → **7 任务**，176 条文内互证跳过）；总语义任务数 **123 → 56（-54.5%）**，采纳问题数 **308 → 308（0 条损失）**。
+
+### P2：多对象/分坝体事实归属加固 + Word 批注降噪开关
+
+- **事实归属与冲突展示修复**（`scripts/facts/facts.py`）：
+  - 同对象带动词前缀（如 `柘林水库` 与 `批复柘林水库`）归一到同一对象键，并扩充 `_OBJ_GENERIC_RE`（`非线性|已建|土坝|河川|处老` 等），修复核心概述段误入 `pending`；
+  - 新增非水库设施（航运枢纽/拦河坝/电排站/泵站）、区域水库汇总（`已建水库249座`）、独立河流/模型集水面积与同级他对象子章节（`area_parent_prefixes`）排除；
+  - 同一水库不同分建筑物（`主坝`/`Ⅰ～Ⅲ副坝`/溢洪道）各簇分体互斥时记 `sub_object_multi` 不报假冲突（同分体两值仍照常报冲突）；
+  - 冲突摘要遇跨量级换算时同时展示原单位与折算值（如 `10.639亿m³（折合106390万m3）`）。
+  - 2026 大纲实测（`--area 柘林水库`）：水库事实卡假冲突 **8 → 0**、待核实 **3 → 0**、未点名误归 **33 → 0**，集雨面积 `9340 km²` 与正常/设计/校核洪水位全部准确识别。
+- **Word 批注严重度阈值**（`scripts/run.py`、`scripts/writeback/attach_comments.py`、`verify_revisions.py`）：新增 `--writeback-min-sev {A,B,C,D}`（默认 `D` 全写回；大报告可设 `B` 仅把 A/B 级写入 Word 批注，C 级保留在 HTML/MD 报告），写回报告与终检期望批注数自动对齐。
+
+### 验证
+
+- 新增回归用例 11 项（`test_open.py`、`test_fixes.py`、`test_phase2_speed.py`、`test_attribution.py`），全量默认单测 **273 项 OK**；山许产物级回归 `tests/shanxu_product_regression.py` **PASS**（未登记差异 0 处）。
